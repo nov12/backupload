@@ -1,0 +1,162 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# 发布配置。本地预览：goreleaser release --snapshot --clean
+version: 2
+
+project_name: backupload
+
+# 增删平台时同步修改两份 README 和 docs/install*.md 中的平台表（tools/release 的测试会检查）。
+#在线升级按下面 archives 的命名查找安装包（internal/selfupdate.AssetName）。
+builds:
+  - id: backupload
+    main: .
+    binary: backupload
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/nov12/backupload/internal/cli.version={{ .Version }}
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+      - arm
+      - "386"
+      - mips
+      - mipsle
+      - mips64
+      - mips64le
+      - loong64
+      - riscv64
+    goarm:
+      - "5"
+      - "6"
+      - "7"
+    gomips:
+      - softfloat
+
+  # WebUI 版本：同样的代码加上 -tags webui，多出 `serve` / `hash-password` 命令。
+  - id: backupload-webui
+    main: .
+    binary: backupload
+    tags:
+      - webui
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/nov12/backupload/internal/cli.version={{ .Version }}
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+      - arm
+      - "386"
+      - mips
+      - mipsle
+      - mips64
+      - mips64le
+      - loong64
+      - riscv64
+    goarm:
+      - "5"
+      - "6"
+      - "7"
+    gomips:
+      - softfloat
+
+  # FreeBSD（pfSense、OPNsense、TrueNAS CORE）：实验性，只发 amd64 和 arm64
+  - id: backupload-freebsd
+    main: .
+    binary: backupload
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/nov12/backupload/internal/cli.version={{ .Version }}
+    goos:
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+
+  - id: backupload-webui-freebsd
+    main: .
+    binary: backupload
+    tags:
+      - webui
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/nov12/backupload/internal/cli.version={{ .Version }}
+    goos:
+      - freebsd
+    goarch:
+      - amd64
+      - arm64
+
+# 32 位 MIPS 路由器闪存小：用 UPX 压缩可执行文件（10.2 MB → 约 2.5 MB）。UPX 不支持 MIPS64。
+# 代价：每次启动先在内存中解压（约 1–2 秒，多占约 10 MB 内存）。
+# 用户可用 `upx -d backupload` 还原为未压缩版本。其他平台不压缩。
+# 需要 PATH 中有 upx（CI 中由 workflow 安装）。
+upx:
+  - enabled: true
+    ids:
+      - backupload
+      - backupload-webui
+    goos:
+      - linux
+    goarch:
+      - mips
+      - mipsle
+    compress: best
+    lzma: true
+
+archives:
+  - id: backupload
+    ids:
+      - backupload
+      - backupload-freebsd
+    formats:
+      - tar.gz
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}{{ with .Mips }}_{{ . }}{{ end }}
+    files:
+      - README.md
+      - README.zh-CN.md
+      - CHANGELOG.md
+      - CHANGELOG.zh-CN.md
+      - LICENSE
+      - config.toml
+
+  - id: backupload-webui
+    ids:
+      - backupload-webui
+      - backupload-webui-freebsd
+    formats:
+      - tar.gz
+    name_template: >-
+      {{ .ProjectName }}-webui_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}{{ with .Mips }}_{{ . }}{{ end }}
+    files:
+      - README.md
+      - README.zh-CN.md
+      - CHANGELOG.md
+      - CHANGELOG.zh-CN.md
+      - LICENSE
+      - config.toml
+
+checksum:
+  name_template: checksums.txt
+
+# GoReleaser 只负责编译、打包和生成 checksums.txt。GitHub Release 由 ci.yml 用 gh 发布，
+# 说明由 tools/release 生成（两份更新日志的对应章节、提交记录、依赖变化）。
+release:
+  disable: true
+changelog:
+  disable: true

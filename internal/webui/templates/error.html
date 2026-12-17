@@ -1,0 +1,7 @@
+{{define "content"}}{{with .Data}}
+<div class="card empty-state">
+  <h1>{{.Heading}}</h1>
+  <p class="muted">{{.Message}}</p>
+  <p><a class="btn" href="/">{{t "error.back"}}</a></p>
+</div>
+{{end}}{{end}}

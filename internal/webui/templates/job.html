@@ -1,0 +1,20 @@
+{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}
+<nav class="crumbs"><a href="/jobs">{{t "nav.jobs"}}</a><span aria-hidden="true">/</span>#{{.ID}}</nav>
+<div class="page-head">
+  <h1>{{t "job.title" .ID}} <span class="badge badge-{{jobClass .Status}}">{{jobText .Status}}</span></h1>
+  {{if eq .Status "running"}}
+  <form method="post" action="/jobs/{{.ID}}/cancel" data-confirm="{{t "job.abort_confirm"}}">
+    <input type="hidden" name="csrf_token" value="{{$csrf}}">
+    <button class="btn btn-danger" type="submit">{{t "job.abort"}}</button>
+  </form>
+  {{end}}
+</div>
+<div class="meta">
+  <span>{{jobLabel .Task .PendingOnly}}</span>
+  <span>{{t "job.started_by" .User}}</span>
+  <span>{{t "job.started_at" (fmtTime .Started)}}</span>
+  <span>{{if eq .Status "running"}}{{t "job.running_for" (elapsed .Started .Finished)}}{{else}}{{t "job.took" (elapsed .Started .Finished)}}{{end}}</span>
+</div>
+{{if and .Error (ne .Status "running")}}<div class="alert alert-{{jobClass .Status}}"><pre class="alert-pre">{{.Error}}</pre></div>{{end}}
+<pre class="log" data-scroll-bottom{{if eq .Status "running"}} data-job-output="/jobs/{{.ID}}/output" data-offset="{{.Next}}"{{end}}>{{.Output}}</pre>
+{{end}}{{end}}

@@ -1,0 +1,57 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "go: build linux amd64",
+			"type": "shell",
+			"command": "go",
+			"args": [
+				"build",
+				"-ldflags=-s -w",
+				"-o",
+				"${workspaceFolderBasename}_linux_amd64",
+				"."
+			],
+			"options": {
+				"env": {
+					"GOOS": "linux",
+					"GOARCH": "amd64",
+					"CGO_ENABLED": "0"
+				}
+			},
+			"problemMatcher": [
+				"$go"
+			],
+			"group": {
+				"kind": "build",
+				"isDefault": false
+			}
+		},
+		{
+			"label": "go: build linux arm64",
+			"type": "shell",
+			"command": "go",
+			"args": [
+				"build",
+				"-ldflags=-s -w",
+				"-o",
+				"${workspaceFolderBasename}_linux_arm64",
+				"."
+			],
+			"options": {
+				"env": {
+					"GOOS": "linux",
+					"GOARCH": "arm64",
+					"CGO_ENABLED": "0"
+				}
+			},
+			"problemMatcher": [
+				"$go"
+			],
+			"group": {
+				"kind": "build",
+				"isDefault": false
+			}
+		}
+	]
+}

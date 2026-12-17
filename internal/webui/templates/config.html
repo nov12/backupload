@@ -1,0 +1,23 @@
+{{define "content"}}{{with .Data}}
+<div class="page-head"><h1>{{t "config.title"}}</h1></div>
+<div class="meta"><span class="mono">{{.Path}}</span><span>{{t "config.readonly"}}</span></div>
+{{if .ConfigErr}}
+<div class="alert alert-bad"><strong>{{t "common.config_error"}}</strong><pre class="alert-pre">{{.ConfigErr}}</pre></div>
+{{else}}
+{{if .Warnings}}
+<section class="card">
+  <h2 class="card-title">{{t "config.warnings"}} <span class="count">{{len .Warnings}}</span></h2>
+  <ul class="warn-list">{{range .Warnings}}<li>{{.}}</li>{{end}}</ul>
+</section>
+{{end}}
+<section class="card">
+  <h2 class="card-title">{{t "config.summary"}} <span class="muted card-note">backupload show</span></h2>
+  <pre class="code">{{.Summary}}</pre>
+</section>
+<section class="card">
+  <h2 class="card-title">{{t "config.plan"}} <span class="muted card-note">backupload plan -a</span></h2>
+  <pre class="code">{{.Plan}}</pre>
+</section>
+<p class="hint">{{t "config.hint"}}</p>
+{{end}}
+{{end}}{{end}}

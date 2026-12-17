@@ -1,0 +1,155 @@
+name: ci
+
+# 每次推送、PR 只产生这一个工作流运行：
+# - 检查：格式、更新日志、vet、带 -race 的测试，以及全平台构建；
+# - 发布：推送到 main（或推送 tag、在 Actions 页面对 main 手动运行）时，若 internal/cli/app.go 中的版本号
+#   还没有 GitHub Release，就在检查通过后打 tag、构建全部平台、生成说明并发布。
+#   所以发布新版本只需要 go run ./tools/release bump X.Y.Z，提交并合并到 main。
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 是否需要发布（PR 不发布）
+  plan:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+
+      - name: 是否需要发布
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/release-plan.sh
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # 始终用最新的 Go 稳定版构建，自动带上 Go 的安全补丁；go.mod 中的版本只是最低要求
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "以下文件需要 gofmt："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      # 代码中的版本号必须在两份更新日志里都有对应的章节，且分类和条目数一致
+      - name: 当前版本有更新日志
+        run: go run ./tools/release check
+
+      - name: go vet
+        run: |
+          go vet ./...
+          go vet -tags webui ./...
+
+      - name: go test
+        run: |
+          go test -race ./...
+          go test -race -tags webui ./...
+
+  # 不发布时，用发布配置做一次全平台构建，确保发布时不会构建失败；发布时由 release 构建
+  build:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result != 'failure' && needs.plan.outputs.release != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+
+      - name: 安装 UPX
+        run: bash .github/scripts/install-upx.sh
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: release --snapshot --clean
+
+      - name: 检查 MIPS 版本已压缩
+        run: bash .github/scripts/check-upx.sh
+
+      # 当前版本的 Release 说明预览，显示在本次运行的摘要页
+      - name: 预览 Release 说明
+        run: go run ./tools/release notes "v$(go run ./tools/release version)" -repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: [plan, test]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # 同一时间只进行一次发布，避免两次推送争抢同一个 tag
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+
+      # 先只在本地打 tag，构建和说明都成功后才推送
+      - name: 给本次提交打 tag
+        run: git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || git tag "$TAG"
+
+      - name: 安装 UPX
+        run: bash .github/scripts/install-upx.sh
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: "~> v2"
+          args: release --clean --skip=publish
+
+      - name: 检查 MIPS 版本已压缩
+        run: bash .github/scripts/check-upx.sh
+
+      - name: 生成 Release 说明
+        run: |
+          go run ./tools/release notes "$TAG" -repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 发布 GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/publish-release.sh "$TAG" "$RUNNER_TEMP/notes.md"

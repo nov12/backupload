@@ -1,0 +1,377 @@
+# =========================================
+# Backup Tool Configuration Example
+# =========================================
+#
+# 设计说明：
+# - 默认所有配置项都注释掉
+# - 上传端点统一在全局 [storage.<name>] 下定义
+# - 每个任务通过 [[tasks.targets]] 引用某个已命名的存储配置
+# - 每个任务可覆盖全局默认设置；未设置时继承全局
+# - 支持多个源路径、多个上传目标
+# - 支持压缩、加密、命名模板、内容不变跳过上传
+#
+
+# -----------------------------------------
+# 全局默认配置
+# -----------------------------------------
+
+[global]
+# 日志级别：debug / info / warn / error，默认为 info
+# log_level = "info"
+
+# 日志输出路径，默认为空，表示输出到控制台
+# log_file = "/var/log/backupload.log"
+
+# 工作目录，默认为当前文件夹
+# work_dir = "./data"
+
+# 状态文件，用于记录哈希、上传记录等， 默认为当前文件夹下的 state.json
+# state_file = "{work_dir}/state.json"
+
+# ---- 网络超时与重试（全局默认值；可在 [storage.<name>] 中逐个覆盖）----
+# 取值：时长字符串（"90s" / "30m" / "2h30m"）或秒数（1800）；"0" 表示不限制
+
+# 单个文件单次上传尝试的总耗时上限，默认 "0"（不限制，大文件不会因为传得久而被中断）
+# 若确实需要给整次传输封顶再设置，例如 "6h"；每次重试重新计时
+# upload_timeout = "0"
+
+# 停滞超时：连续这么久没有发出任何数据即判定连接卡死，中止本次尝试并按 retry 重试，默认 "10m"；"0" 关闭
+# 文件已全部发出、仅在等待服务端确认（如 WebDAV 服务端合并大文件）时不计入停滞
+# stall_timeout = "10m"
+
+# 连接超时：TCP/TLS 建连、FTP 登录，以及建目录、存在性检查等轻量操作的单步上限，默认 "60s"
+# 不限制文件传输本身
+# connect_timeout = "60s"
+
+# 首次重试前的等待时间，之后每次翻倍（5s, 10s, 20s ...），最长 5 分钟，默认 "5s"
+# retry_delay = "5s"
+
+# 大文件上传时每隔多久在日志中输出一次进度（已传/总量、速度、预计剩余时间），默认 "1m"；"0" 关闭
+# progress_interval = "1m"
+
+# 是否保留本地归档文件，默认为 none
+keep_archive_mode = "latest" # all / latest / latest:N / none
+
+# 本地归档输出目录
+output_dir = "./output"
+
+# 若生成结果未变化，是否默认跳过上传，默认为 false
+skip_upload_if_unchanged = true
+
+# 快速判断未变化：源文件列表、大小、修改时间都与上次相同时，连打包都跳过，默认为 true
+# 设为 false 则每次都完整打包，再按内容哈希判断（更严格，但大目录很慢）
+# quick_unchanged_check = true
+
+# 快速判断有盲区：内容变了但大小和修改时间都没变时发现不了。
+# 因此距上次「完整打包 + 内容哈希比对」超过这个间隔后，即使清单没变也会完整校验一次，默认 "7d"
+# 支持 "7d" / "1d12h" / "168h" / 秒数；"0" 表示从不强制。可在任务中单独覆盖
+# full_check_interval = "7d"
+
+# 是否默认启用压缩，默认为 true
+compress = true
+
+# 压缩格式：zip / tar.gz / tar.zst，默认为 tar.gz
+archive_format = "tar.gz"
+
+# 压缩级别：fast / default / best，默认为 default
+compression_level = "default"
+
+# 文件命名模板
+# 可用变量：{task} {date} {time} {hostname} {index} {rand} {ext}
+# {ext}：程序会根据 compress 和 encrypt 情况自动生成，例如 tar.gz.enc 或 zip.age；不压缩时为 raw
+# {index}：从 1 开始、尚未被使用的序号，例如 "{task}_{date}_{index}" 同一天多次运行得到 _1、_2、_3（只能用于文件名）
+# {rand}：每次运行随机生成的 8 位字符；同一次运行中，文件名和远端路径里的 {rand} 相同
+# 注意：默认模板 {task}_{date} 同一天多次运行会得到同名文件（远端会被覆盖），需要保留多份请加 {time} 或 {index}
+filename_template = "{task}_{date}.{ext}"
+
+# 日期格式（date layout）
+date_format = "{y}{m}{d}"
+
+# # 时间格式（time layout）
+time_format = "{h}{m}{s}"
+
+# 是否跟随符号链接，默认为 false
+follow_symlinks = false
+
+# 默认加密开关，默认为 false
+# encrypt = true
+
+# 加密方法：age / openssl，默认为 age
+# encryption_method = "age"
+
+# 以下字段按加密方法选择使用，如果 encrypt = true 则必须提供
+# 当加密方法 age 时，且同时提供了 recipient 和 password，则优先使用 recipient 加密
+# 当 recipient 以 age1 开头，则直接使用公钥加密；如果 recipient 以 file: 开头，则从指定文件加载多个公钥
+# age_recipient = "age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+# openssl 加密时仅使用 password 字段
+# 加密参数为 “-aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 -pass pass:password”
+# 解密：openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in x.tar.gz.enc -out x.tar.gz
+# password = "change-me-at-least-32-chars"
+
+# 密码不想明文写在配置里时（所有 password / access_key / secret_key 字段通用）：
+#   password = "${BACKUP_ENC_PASSWORD}"         # 整个值写成 ${变量名}，从环境变量读取
+#   password_file = "/run/secrets/backup_enc"   # 从文件读取（去掉末尾换行），路径里也可用 ${变量名}
+
+
+# -----------------------------------------
+# 全局上传目标定义池
+# -----------------------------------------
+#
+# 说明：
+# - 在这里集中定义可复用的上传目标
+# - 每个目标有唯一名字，例如：
+#   [storage.nas]
+#   [storage.office_ftp]
+#   [storage.cloud]
+# - 每个任务中通过 storage = "nas" 这样的名字来引用
+#
+
+[storage.nas]
+# 协议类型：webdav / ftp / s3 / local / nfs / smb
+type = "webdav"
+
+# 默认远端目录；任务中如果不写 remote_path，则使用这里的值
+remote_path = "/backup/default/"
+
+# 每个文件最多尝试上传几次（含第一次），默认为 3；每次尝试都会重新建立连接
+# retry = 3
+
+# 上传前检查远端是否已有同名文件：大小一致则跳过；大小不同（如上次传到一半）则重新上传。默认为 false
+# check_remote_exists = true
+
+# 可覆盖 [global] 中的网络设置，仅对这个存储生效，例如：
+# upload_timeout = "6h"
+# stall_timeout = "30m"
+# connect_timeout = "30s"
+# retry_delay = "1m"
+
+# WebDAV 配置
+endpoint = "https://dav.example.com/remote.php/dav/files/username/"
+username = "username"
+password = "password"
+# 或者：password = "${NAS_PASSWORD}" / password_file = "/etc/backupload/nas.pass"
+
+
+# [storage.office_ftp]
+# type = "ftp"
+# remote_path = "/backup/default/"
+# retry = 3
+# check_remote_exists = true
+#
+# host = "ftp.example.com"
+# port = 21
+# username = "ftpuser"
+# password = "ftppassword"
+# tls = false
+# 启用 tls 时是否跳过证书校验，默认 false（校验证书）。
+# 服务器使用自签名证书时才需要设为 true，此时连接可能被中间人截获，只建议在可信内网使用
+# tls_skip_verify = false
+# passive = true
+
+
+# 所有存储类型的 remote_path / subdir 含义一致：都是「存储内部」的路径，永远不会跑到存储之外（不允许出现 ".."）。
+#   webdav 的存储根是 endpoint，ftp 是 FTP 根目录，s3 是 bucket；
+#   local / nfs / smb 的存储根是 root 指定的本机目录（nfs / smb 即共享的挂载点）。
+# 例：root = "/mnt/nas"，任务 remote_path = "/backup/documents/" → 写入 /mnt/nas/backup/documents/
+# 兼容旧写法：local / nfs / smb 不写 root 时，remote_path 本身就是存储根，任务的 remote_path 是它下面的路径。
+# nfs / smb 的 root 必须已存在（已挂载），程序不会自动创建它，避免共享未挂载时写到本地盘；local 的 root 不存在时会自动创建。
+# 用 `backupload plan` 可以看到每个目标最终写入的本机目录。
+
+# [storage.local_folder]
+# type = "local"
+# root = "/srv/backup"
+# remote_path = "/default/"
+# retry = 3
+# check_remote_exists = true
+
+
+# [storage.linux_nfs]
+# type = "nfs"
+# root = "/mnt/nfs"                 # 挂载点
+# remote_path = "/backup/default/"
+# retry = 3
+# check_remote_exists = true
+# host 必填，port 默认为 2049
+# host = "nfs.example.com"
+# port = 2049
+
+
+# [storage.win_smb]
+# type = "smb"
+# retry = 3
+# root = "/mnt/smb"                 # 挂载点
+# remote_path = "default/"
+# check_remote_exists = true
+# host 必填，port 默认为 445
+# host = "192.168.1.100"
+# port = 445
+# username = "your_user"
+# password = "your_password"
+
+
+# [storage.cloud]
+# type = "s3"
+# remote_path = "backup/default/"
+# retry = 3
+# check_remote_exists = true
+# endpoint = "https://s3.amazonaws.com"
+# region = "us-east-1"
+# bucket = "my-backup-bucket"
+# access_key = "YOUR_ACCESS_KEY"            # 或 access_key_file = "..." / "${S3_ACCESS_KEY}"
+# secret_key = "YOUR_SECRET_KEY"            # 或 secret_key_file = "..." / "${S3_SECRET_KEY}"
+# MinIO / 群晖 / 自建 S3 等通常需要 path-style（https://host/bucket/key），默认为 false（自动判断）
+# force_path_style = false
+# 服务端加密："" / "AES256" / "aws:kms"（使用默认 KMS 密钥）
+# server_side_encryption = ""
+
+
+# -----------------------------------------
+# Web 管理界面（仅 backupload-webui 版本，用 `backupload serve` 启动）
+# -----------------------------------------
+# 没有 WebUI 的版本会忽略这一节；这一节写错也只会给出警告，不会影响 `run`。
+
+# [webui]
+# 监听地址，默认只允许本机访问。需要从其他设备访问时，建议放在 HTTPS 反向代理后面，
+# 或配置下面的 tls_cert_file / tls_key_file；直接用 "0.0.0.0:8080" 会把密码以明文传输。
+# listen = "127.0.0.1:8080"
+# username = "admin"
+# 密码的 bcrypt 哈希，用 `backupload hash-password` 生成；不要在这里写明文密码。
+# 也可以写成 "${BACKUPLOAD_WEBUI_HASH}"，或改用 password_hash_file = "/run/secrets/backupload_webui"
+# password_hash = "$2a$10$..."
+# 登录有效期，默认 "12h"
+# session_ttl = "12h"
+# 同时设置两项时启用 HTTPS
+# tls_cert_file = "/etc/backupload/cert.pem"
+# tls_key_file = "/etc/backupload/key.pem"
+# 定期（每 6 小时）检查 GitHub 上是否有新版本，有则在页面顶部提示，并可一键在线升级。默认 true；
+# 离线环境或不希望访问 GitHub 时设为 false。需要代理时设置环境变量 HTTPS_PROXY。
+# check_update = true
+
+
+# -----------------------------------------
+# 任务列表示例
+# -----------------------------------------
+
+[[tasks]]
+# 任务名称，必须唯一
+name = "documents"
+
+# # 是否启用，默认为 true
+# enabled = true
+
+# 备份源，可为多个文件或目录
+sources = [
+  "/home/user/Documents",
+  "/home/user/Desktop/notes.txt"
+]
+
+# 排除规则
+# 支持以下三种匹配方式：
+#   1. 文件名/目录名匹配：  "*.tmp"、".DS_Store"、"node_modules"
+#      （尾部斜线可选，"node_modules/" 等价于 "node_modules"）
+#   2. 相对路径匹配：       "vendor/generated"（匹配特定子路径）
+#   3. 双星号 ** 通配：     "**/node_modules"、"**/*.log"、"src/**/gen"
+#      （** 匹配任意层级目录）
+exclude = [
+  "*.tmp",
+  "*.swp",
+  ".DS_Store",
+  "node_modules/",
+  "**/node_modules",
+  "**/.git",
+  "**/*.log"
+]
+
+# 也可覆盖任何全局设置，例如：
+# compress = false
+# filename_template = "{task}_{hostname}_{time}.{ext}"
+
+
+# -------------------------------------
+# 任务使用的上传目标
+# -------------------------------------
+
+[[tasks.targets]]
+# 引用全局已定义的 storage 名称
+storage = "nas"
+
+# 可选：覆盖该目标默认远端路径
+remote_path = "/backup/documents/"
+
+# 可选：在远端路径后追加子目录
+subdir = "{hostname}/{time}/"
+
+# [[tasks.targets]]
+# storage = "cloud"
+# remote_path = "backup/documents/"
+# subdir = "{hostname}/{time}/"
+
+
+# -----------------------------------------
+# 第二个任务示例：继承全局设置
+# -----------------------------------------
+
+# [[tasks]]
+# name = "photos"
+# enabled = true
+# sources = [
+#   "/mnt/data/photos",
+#   "/mnt/data/videos"
+# ]
+# exclude = [
+#   "*.cache",
+#   "thumbs.db"
+# ]
+#
+# # 本任务不写压缩、加密、命名相关配置
+# # 表示全部继承 [global]
+#
+# [[tasks.targets]]
+# storage = "cloud"
+# remote_path = "backup/photos/"
+#
+# [[tasks.targets]]
+# storage = "office_ftp"
+# # 不写 remote_path 时，继承 [storage.office_ftp].remote_path
+
+
+# -----------------------------------------
+# 第三个任务示例：不压缩、不加密，仅上传
+# -----------------------------------------
+
+# [[tasks]]
+# name = "raw-export"
+# enabled = true
+# sources = [
+#   "/data/export/result.json"
+# ]
+#
+# compress = false
+# encrypt = false
+# filename_template = "{task}_{time}.{ext}"
+#
+# [[tasks.targets]]
+# storage = "nas"
+# remote_path = "/backup/raw/"
+
+
+# -----------------------------------------
+# 第四个任务示例：任务级启用加密覆盖全局
+# -----------------------------------------
+
+# [[tasks]]
+# name = "private-archive"
+# enabled = true
+# sources = [
+#   "/home/user/private"
+# ]
+#
+# encrypt = true
+# encryption_method = "age"
+# age_recipient = "age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+# filename_template = "{task}_{time}.{ext}"
+#
+# [[tasks.targets]]
+# storage = "cloud"
+# remote_path = "backup/private/"

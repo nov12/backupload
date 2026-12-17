@@ -1,0 +1,13 @@
+# 编译产物
+/backupload
+/backupload.exe
+/backupload_*
+/dist/
+
+# 运行时数据（默认 work_dir / output_dir），可能包含本机路径与状态
+/data/
+/output/
+
+# 测试覆盖率
+*.out
+coverage.html

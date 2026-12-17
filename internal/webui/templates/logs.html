@@ -1,0 +1,25 @@
+{{define "content"}}{{with .Data}}
+<div class="page-head">
+  <h1>{{t "logs.title"}}</h1>
+  {{if .Tail.Path}}<div class="actions"><a class="btn" href="/logs">{{t "logs.refresh"}}</a></div>{{end}}
+</div>
+{{if .ConfigErr}}
+<div class="alert alert-bad"><strong>{{t "common.config_error"}}</strong><pre class="alert-pre">{{.ConfigErr}}</pre></div>
+{{else if not .Tail.Path}}
+<div class="card empty-state">
+  <h2>{{t "logs.no_file.heading"}}</h2>
+  <p class="muted">{{th "logs.no_file.text"}}</p>
+  <pre class="code">[global]
+log_file = "./data/backupload.log"</pre>
+</div>
+{{else}}
+<div class="meta">
+  <span class="mono">{{.Tail.Path}}</span>
+  <span>{{bytes .Tail.Size}}</span>
+  {{if .Tail.Truncated}}<span>{{t "logs.truncated"}}</span>{{end}}
+</div>
+{{if .Tail.Err}}<div class="alert alert-bad">{{t "logs.read_error" .Tail.Err}}</div>
+{{else if not .Tail.Text}}<div class="card empty-state"><p class="muted">{{t "logs.empty"}}</p></div>
+{{else}}<pre class="log log-tall" data-scroll-bottom>{{.Tail.Text}}</pre>{{end}}
+{{end}}
+{{end}}{{end}}

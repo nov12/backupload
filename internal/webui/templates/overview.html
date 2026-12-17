@@ -1,0 +1,75 @@
+{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}
+<div class="page-head">
+  <h1>{{t "overview.title"}}</h1>
+  {{if not .ConfigErr}}
+  <div class="actions">
+    <form method="post" action="/jobs">
+      <input type="hidden" name="csrf_token" value="{{$csrf}}">
+      <input type="hidden" name="mode" value="pending">
+      <button class="btn" type="submit"{{if or .Current (not .PendingTotal)}} disabled{{end}}>{{t "overview.reupload_all"}}</button>
+    </form>
+    <form method="post" action="/jobs" data-confirm="{{t "overview.run_all_confirm"}}">
+      <input type="hidden" name="csrf_token" value="{{$csrf}}">
+      <input type="hidden" name="mode" value="run">
+      <button class="btn btn-primary" type="submit"{{if .Current}} disabled{{end}}>{{t "overview.run_all"}}</button>
+    </form>
+  </div>
+  {{end}}
+</div>
+
+{{if .ConfigErr}}
+<div class="alert alert-bad"><strong>{{t "common.config_error"}}</strong><pre class="alert-pre">{{.ConfigErr}}</pre>{{t "overview.config_error_hint"}}</div>
+{{else}}
+{{with .Current}}
+<a class="alert alert-run alert-link" href="/jobs/{{.ID}}" data-refresh-while-running>
+  <span class="pulse" aria-hidden="true"></span>{{t "overview.running" .ID (jobLabel .Task .PendingOnly) (elapsed .Started)}}<span class="alert-more">{{t "overview.view_output"}}</span>
+</a>
+{{end}}
+{{if .Config.Warnings}}<div class="alert alert-warn">{{tn "overview.warnings" (len .Config.Warnings)}} <a href="/config">{{t "overview.warnings_link"}}</a></div>{{end}}
+{{if .StateErr}}<div class="alert alert-bad">{{t "overview.state_error" .StateErr}}</div>{{end}}
+
+<section class="stats">
+  <div class="stat"><div class="stat-label">{{t "overview.stat.enabled"}}</div><div class="stat-value">{{.Enabled}}<span class="stat-sub"> / {{len .Rows}}</span></div></div>
+  <div class="stat"><div class="stat-label">{{t "overview.stat.failed"}}</div><div class="stat-value{{if .Failed}} text-bad{{end}}">{{.Failed}}</div></div>
+  <div class="stat"><div class="stat-label">{{t "overview.stat.pending"}}</div><div class="stat-value{{if .PendingTotal}} text-warn{{end}}">{{.PendingTotal}}</div></div>
+  <div class="stat"><div class="stat-label">{{t "overview.stat.storages"}}</div><div class="stat-value">{{len .Config.Storage}}</div></div>
+</section>
+
+<section class="card">
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>{{t "overview.col.task"}}</th><th>{{t "overview.col.result"}}</th><th class="hide-sm">{{t "overview.col.last_run"}}</th><th class="hide-sm">{{t "overview.col.last_success"}}</th><th class="num hide-sm">{{t "overview.col.pending"}}</th><th class="hide-sm">{{t "overview.col.targets"}}</th><th class="actions-col"><span class="sr-only">{{t "overview.col.actions"}}</span></th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+    <tr>
+      <td><a class="task-link" href="/tasks/{{pathEscape .Name}}">{{.Name}}</a>{{if not .Enabled}} <span class="badge badge-muted">{{t "common.disabled"}}</span>{{end}}</td>
+      <td><span class="badge badge-{{statusClass .Result}}"{{if .LastError}} title="{{.LastError}}"{{end}}>{{resultText .Result}}</span></td>
+      <td class="hide-sm" title="{{fmtTime .LastAttempt}}">{{ago .LastAttempt}}</td>
+      <td class="hide-sm" title="{{fmtTime .LastSuccess}}">{{ago .LastSuccess}}</td>
+      <td class="num hide-sm">{{if .Pending}}<span class="text-warn">{{.Pending}}</span>{{else}}<span class="muted">0</span>{{end}}</td>
+      <td class="muted hide-sm">{{if .Targets}}{{join .Targets ", "}}{{else}}{{t "overview.local_only"}}{{end}}</td>
+      <td class="actions-cell">
+        <div class="row-actions">
+          {{if .Enabled}}
+          {{if .Pending}}
+          <form method="post" action="/jobs">
+            <input type="hidden" name="csrf_token" value="{{$csrf}}"><input type="hidden" name="task" value="{{.Name}}"><input type="hidden" name="mode" value="pending">
+            <button class="btn btn-sm" type="submit"{{if $.Data.Current}} disabled{{end}}>{{t "action.reupload"}}</button>
+          </form>
+          {{end}}
+          <form method="post" action="/jobs">
+            <input type="hidden" name="csrf_token" value="{{$csrf}}"><input type="hidden" name="task" value="{{.Name}}"><input type="hidden" name="mode" value="run">
+            <button class="btn btn-sm btn-primary" type="submit"{{if $.Data.Current}} disabled{{end}}>{{t "action.run"}}</button>
+          </form>
+          {{end}}
+        </div>
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+<p class="hint">{{t "overview.hint"}}</p>
+{{end}}
+{{end}}{{end}}

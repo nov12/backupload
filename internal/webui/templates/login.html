@@ -1,0 +1,20 @@
+{{define "content"}}{{with .Data}}
+<div class="login">
+  <form class="card login-card" method="post" action="/login">
+    <img class="login-logo" src="/static/img/favicon.svg" alt="" width="56" height="56">
+    <h1>backupload</h1>
+    <p class="muted login-sub">{{t "login.subtitle"}}</p>
+    {{if .Error}}<div class="alert alert-bad" role="alert">{{.Error}}</div>{{end}}
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label class="field">
+      <span>{{t "login.username"}}</span>
+      <input name="username" autocomplete="username" required autofocus>
+    </label>
+    <label class="field">
+      <span>{{t "login.password"}}</span>
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <button class="btn btn-primary btn-block" type="submit">{{t "login.submit"}}</button>
+  </form>
+</div>
+{{end}}{{end}}

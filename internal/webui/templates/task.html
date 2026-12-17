@@ -1,0 +1,88 @@
+{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}
+{{if .ConfigErr}}
+<div class="alert alert-bad"><strong>{{t "common.config_error"}}</strong><pre class="alert-pre">{{.ConfigErr}}</pre></div>
+{{else}}{{$t := .Task}}{{$s := .State}}
+<nav class="crumbs"><a href="/">{{t "nav.overview"}}</a><span aria-hidden="true">/</span>{{t "task.crumb"}}</nav>
+<div class="page-head">
+  <h1>{{$t.Name}} <span class="badge badge-{{statusClass .Result}}">{{resultText .Result}}</span>{{if not $t.Enabled}} <span class="badge badge-muted">{{t "common.disabled"}}</span>{{end}}</h1>
+  {{if $t.Enabled}}
+  <div class="actions">
+    <form method="post" action="/jobs">
+      <input type="hidden" name="csrf_token" value="{{$csrf}}"><input type="hidden" name="task" value="{{$t.Name}}"><input type="hidden" name="mode" value="pending">
+      <button class="btn" type="submit"{{if or .Running (not .Pending)}} disabled{{end}}>{{t "task.reupload_only"}}</button>
+    </form>
+    <form method="post" action="/jobs">
+      <input type="hidden" name="csrf_token" value="{{$csrf}}"><input type="hidden" name="task" value="{{$t.Name}}"><input type="hidden" name="mode" value="run">
+      <button class="btn btn-primary" type="submit"{{if .Running}} disabled{{end}}>{{t "task.run_now"}}</button>
+    </form>
+  </div>
+  {{end}}
+</div>
+
+{{if and $s.LastError (ne .Result "running")}}
+<div class="alert alert-bad">{{th "task.last_error" (resultText $s.LastResult) (fmtTime $s.LastAttemptAt)}}<pre class="alert-pre">{{$s.LastError}}</pre></div>
+{{end}}
+
+<div class="grid-2">
+  <section class="card">
+    <h2 class="card-title">{{t "task.card.status"}}</h2>
+    <dl class="kv">
+      <dt>{{t "overview.col.last_run"}}</dt><dd>{{fmtTime $s.LastAttemptAt}}</dd>
+      <dt>{{t "overview.col.last_success"}}</dt><dd>{{fmtTime $s.LastRunAt}}</dd>
+      <dt>{{t "task.last_full_check"}}</dt><dd>{{fmtTime $s.LastFullCheckAt}}</dd>
+      <dt>{{t "task.last_archive"}}</dt><dd class="mono">{{if $s.LastBuiltArchive}}{{$s.LastBuiltArchive}}{{if $s.LastBuiltPending}} <span class="badge badge-warn">{{t "task.not_uploaded"}}</span>{{end}}{{else}}—{{end}}</dd>
+      <dt>{{t "task.content_hash"}}</dt><dd class="mono" title="{{$s.LastPlainHash}}">{{shortHash $s.LastPlainHash}}</dd>
+    </dl>
+  </section>
+  <section class="card">
+    <h2 class="card-title">{{t "task.card.settings"}}</h2>
+    <dl class="kv">
+      <dt>{{t "task.sources"}}</dt><dd class="mono">{{range $t.Sources}}<div>{{.}}</div>{{end}}</dd>
+      {{if $t.Exclude}}<dt>{{t "task.exclude"}}</dt><dd class="mono">{{join $t.Exclude "  "}}</dd>{{end}}
+      <dt>{{t "task.archive"}}</dt><dd>{{if $t.Compress}}{{$t.ArchiveFormat}}{{else}}{{t "task.no_compress"}}{{end}} · {{if $t.Encrypt}}{{t "task.encrypted" $t.EncryptionMethod}}{{else}}{{t "task.not_encrypted"}}{{end}}</dd>
+      <dt>{{t "task.filename_example"}}</dt><dd class="mono">{{$t.FileNameExample}}</dd>
+      <dt>{{t "task.skip_unchanged"}}</dt><dd>{{if $t.SkipUploadIfUnchanged}}{{t "common.on"}}{{if $t.QuickUnchangedCheck}}{{t "task.quick_check"}}{{end}}{{else}}{{t "common.off"}}{{end}}</dd>
+      <dt>{{t "task.keep_local"}}</dt><dd><span class="mono">{{$t.KeepArchiveMode}}</span> → <span class="mono">{{$t.OutputDir}}</span></dd>
+    </dl>
+  </section>
+</div>
+
+<section class="card">
+  <h2 class="card-title">{{t "task.card.targets"}}</h2>
+  {{if $t.Targets}}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>{{t "task.col.storage"}}</th><th>{{t "task.col.type"}}</th><th>{{t "task.col.remote"}}</th><th class="num">{{t "task.col.retry"}}</th></tr></thead>
+    <tbody>{{range $t.Targets}}
+      <tr><td>{{.Name}}</td><td><span class="badge badge-muted">{{.Type}}</span></td><td class="mono">{{.ResolvedRemotePath}}{{if .LocalPath}}<div class="muted">→ {{.LocalPath}}</div>{{end}}</td><td class="num">{{.Retry}}</td></tr>
+    {{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "task.no_targets"}}</p>{{end}}
+</section>
+
+<section class="card">
+  <h2 class="card-title">{{t "task.card.pending"}} <span class="count">{{len .Pending}}</span></h2>
+  {{if .ListErr}}<div class="alert alert-bad">{{t "task.list_error" $t.PendingDir .ListErr}}</div>{{end}}
+  {{if .Pending}}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>{{t "task.col.file"}}</th><th class="num">{{t "task.col.size"}}</th><th>{{t "task.col.created"}}</th><th>{{t "task.col.reached"}}</th></tr></thead>
+    <tbody>{{range .Pending}}
+      <tr><td class="mono">{{.Name}}</td><td class="num">{{bytes .Size}}</td><td>{{fmtTime .ModTime}}</td><td>{{if .Uploaded}}{{join .Uploaded ", "}}{{else}}<span class="muted">{{t "common.none"}}</span>{{end}} <span class="muted">/ {{len $t.Targets}}</span></td></tr>
+    {{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">{{t "task.no_pending"}}</p>{{end}}
+  <p class="hint mono">{{$t.PendingDir}}</p>
+</section>
+
+<section class="card">
+  <h2 class="card-title">{{t "task.card.retained"}} <span class="count">{{len .Retained}}</span></h2>
+  {{if .Retained}}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>{{t "task.col.file"}}</th><th class="num">{{t "task.col.size"}}</th><th>{{t "task.col.time"}}</th></tr></thead>
+    <tbody>{{range .Retained}}
+      <tr><td class="mono" title="{{.Path}}">{{.Name}}</td>{{if .Missing}}<td class="num">—</td><td><span class="badge badge-warn">{{t "task.file_missing"}}</span></td>{{else}}<td class="num">{{bytes .Size}}</td><td>{{fmtTime .ModTime}}</td>{{end}}</tr>
+    {{end}}</tbody>
+  </table></div>
+  {{else}}<p class="muted">{{if eq $t.KeepArchiveMode "none"}}{{t "task.retained_none_mode"}}{{else}}{{t "task.retained_empty"}}{{end}}</p>{{end}}
+</section>
+{{end}}
+{{end}}{{end}}
