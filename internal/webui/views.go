@@ -13,6 +13,7 @@ import (
 
 	"github.com/nov12/backupload/internal/config"
 	"github.com/nov12/backupload/internal/runner"
+	"github.com/nov12/backupload/internal/status"
 )
 
 // snapshot is config + state as currently on disk.
@@ -60,22 +61,16 @@ func (snap snapshot) task(name string) (config.ResolvedTask, bool) {
 // Result values shown in the UI besides runner.Result*.
 const (
 	resultRunning = "running"
-	resultUnknown = "unknown" // succeeded before results were recorded
-	resultNever   = "never"
+	resultUnknown = status.ResultUnknown // succeeded before results were recorded
+	resultNever   = status.ResultNever
 )
 
 // displayResult picks what the status badge of a task shows.
 func displayResult(ts runner.TaskState, running bool) string {
-	switch {
-	case running:
+	if running {
 		return resultRunning
-	case ts.LastResult != "":
-		return ts.LastResult
-	case !ts.LastRunAt.IsZero():
-		return resultUnknown
-	default:
-		return resultNever
 	}
+	return status.ResultOf(ts)
 }
 
 type taskRow struct {
@@ -103,16 +98,10 @@ func (s *Server) overview() overviewData {
 	for _, task := range data.Tasks {
 		ts := data.State.Tasks[task.Name]
 		running := data.Current != nil && data.Current.covers(task.Name, task.Enabled)
-		pending, _ := listArchives(task.PendingDir)
+		info := status.TaskOf(task, ts)
 		row := taskRow{
-			Name: task.Name, Enabled: task.Enabled, Result: displayResult(ts, running), LastError: ts.LastError,
-			LastAttempt: ts.LastAttemptAt, LastSuccess: ts.LastRunAt, Pending: len(pending),
-		}
-		if row.LastAttempt.IsZero() {
-			row.LastAttempt = ts.LastRunAt
-		}
-		for _, target := range task.Targets {
-			row.Targets = append(row.Targets, target.Name)
+			Name: task.Name, Enabled: task.Enabled, Result: displayResult(ts, running), LastError: info.LastError,
+			LastAttempt: info.LastAttempt, LastSuccess: info.LastSuccess, Pending: len(info.Pending), Targets: info.Targets,
 		}
 		if task.Enabled {
 			data.Enabled++
@@ -192,29 +181,14 @@ func (s *Server) taskDetail(name string) (taskDetailData, bool) {
 	return data, true
 }
 
-// listArchives lists the archives waiting in a pending directory, newest first,
-// using the same rule as the runner (regular files, not hidden).
+// listArchives lists the archives waiting in a pending directory, newest first.
 func listArchives(dir string) ([]archiveFile, error) {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	archives, err := status.ListArchives(dir)
+	files := make([]archiveFile, 0, len(archives))
+	for _, a := range archives {
+		files = append(files, archiveFile{Name: a.Name, Path: a.Path, Size: a.Size, ModTime: a.ModTime})
 	}
-	if err != nil {
-		return nil, err
-	}
-	var files []archiveFile
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		files = append(files, archiveFile{Name: entry.Name(), Path: filepath.Join(dir, entry.Name()), Size: info.Size(), ModTime: info.ModTime()})
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].ModTime.After(files[j].ModTime) })
-	return files, nil
+	return files, err
 }
 
 // logTail is the end of global.log_file.

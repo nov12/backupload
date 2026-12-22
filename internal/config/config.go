@@ -19,6 +19,14 @@ type Config struct {
 	Tasks   []Task             `toml:"tasks" json:"tasks"`
 	WebUI   WebUIConfig        `toml:"webui" json:"webui"`
 	Meta    toml.MetaData      `toml:"-" json:"-"`
+	// Path is the absolute path of the loaded file and Dir its directory.
+	Path string `toml:"-" json:"-"`
+	Dir  string `toml:"-" json:"-"`
+	// PathBase is the directory relative paths in the file were resolved
+	// against: Dir, or the working directory when LegacyPaths is set
+	// (compatibility mode for installations of earlier versions, see paths.go).
+	PathBase    string `toml:"-" json:"-"`
+	LegacyPaths bool   `toml:"-" json:"-"`
 	// Warnings is a list of non-fatal configuration issues collected during Load.
 	Warnings []string `toml:"-" json:"-"`
 }
@@ -246,17 +254,29 @@ type ResolvedTask struct {
 	RunToken string `json:"-"`
 }
 
-// Load reads and validates a configuration file.
+// Load reads and validates a configuration file. Relative paths in it are
+// resolved against the file's directory, or against the working directory
+// for installations of earlier versions (see paths.go).
 func Load(path string) (Config, error) {
 	var cfg Config
 
-	metadata, err := toml.DecodeFile(path, &cfg)
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("config path %q: %w", path, err)
+	}
+	metadata, err := toml.DecodeFile(absolute, &cfg)
 	if err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
 	cfg.Meta = metadata
+	cfg.Path, cfg.Dir = absolute, filepath.Dir(absolute)
 
 	applyDefaults(&cfg)
+	cfg.PathBase, cfg.LegacyPaths = chooseBase(&cfg)
+	if cfg.LegacyPaths {
+		cfg.Warnings = append(cfg.Warnings, legacyWarning(&cfg, cfg.PathBase))
+	}
+	resolveRelativePaths(&cfg, cfg.PathBase)
 	if err := resolveSecrets(&cfg); err != nil {
 		return Config{}, err
 	}
@@ -543,9 +563,7 @@ func checkWebUI(cfg *Config) {
 	if hash := strings.TrimSpace(w.PasswordHash); hash != "" && !IsBcryptHash(hash) {
 		w.Problems = append(w.Problems, "webui.password_hash is not a bcrypt hash; generate it with: backupload hash-password (never put the plain password here)")
 	}
-	for _, problem := range w.Problems {
-		cfg.Warnings = append(cfg.Warnings, problem)
-	}
+	cfg.Warnings = append(cfg.Warnings, w.Problems...)
 }
 
 // IsBcryptHash reports whether value looks like a bcrypt hash ($2a$/$2b$/$2y$).

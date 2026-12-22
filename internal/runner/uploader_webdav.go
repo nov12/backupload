@@ -97,8 +97,17 @@ func (u *webDAVUploader) Stat(ctx context.Context, remoteFile string) (RemoteInf
 	if resp.StatusCode == http.StatusNotFound {
 		return RemoteInfo{Size: -1}, nil
 	}
-	return RemoteInfo{}, fmt.Errorf("webdav HEAD failed: %s", resp.Status)
+	return RemoteInfo{}, &httpStatusError{op: "webdav HEAD", code: resp.StatusCode, status: resp.Status}
 }
+
+// httpStatusError is an unexpected HTTP status from a WebDAV server.
+type httpStatusError struct {
+	op     string
+	code   int
+	status string
+}
+
+func (e *httpStatusError) Error() string { return e.op + " failed: " + e.status }
 
 // Upload sends local file bytes to remote path via PUT.
 func (u *webDAVUploader) Upload(ctx context.Context, localFile, remoteFile string, progress ProgressFunc) error {

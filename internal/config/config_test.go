@@ -70,7 +70,7 @@ subdir = "host1/"
 	if task.Encrypt {
 		t.Fatalf("expected global encrypt=false to be inherited")
 	}
-	if task.OutputDir != "./archives" {
+	if want := filepath.Join(filepath.Dir(configFile), "archives"); task.OutputDir != want {
 		t.Fatalf("unexpected output_dir %q", task.OutputDir)
 	}
 	if len(task.Targets) != 1 {
@@ -180,10 +180,11 @@ storage = "local_store"
 	if cfg.Global.LogLevel != "info" {
 		t.Fatalf("unexpected log_level default: %q", cfg.Global.LogLevel)
 	}
-	if cfg.Global.WorkDir != "./data" {
+	dir := filepath.Dir(configFile)
+	if cfg.Global.WorkDir != filepath.Join(dir, "data") {
 		t.Fatalf("unexpected work_dir default: %q", cfg.Global.WorkDir)
 	}
-	if cfg.Global.StateFile != "data/state.json" && cfg.Global.StateFile != "./data/state.json" {
+	if cfg.Global.StateFile != filepath.Join(dir, "data", "state.json") {
 		t.Fatalf("unexpected state_file default: %q", cfg.Global.StateFile)
 	}
 	if !boolValue(cfg.Global.Compress, false) {

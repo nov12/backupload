@@ -4,6 +4,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -64,5 +66,40 @@ func TestIsLoopbackListen(t *testing.T) {
 		if got := isLoopbackListen(listen); got != want {
 			t.Errorf("isLoopbackListen(%q) = %v, want %v", listen, got, want)
 		}
+	}
+}
+
+func TestServiceInstallsTheWebUIWhenConfigured(t *testing.T) {
+	t.Parallel()
+	hash, err := bcrypt.GenerateFromPassword([]byte("correct-horse"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeCLIConfig(t, twoTaskConfig+"\n[webui]\nusername = \"admin\"\npassword_hash = \""+string(hash)+"\"\n")
+	f := newFakeServiceHost(t, "systemd")
+	stdout, stderr, code := f.run("-c", path, "service", "install")
+	if code != exitOK || !strings.Contains(stdout, "Web UI:") {
+		t.Fatalf("install: exit %d\n%s\n%s", code, stdout, stderr)
+	}
+	unit, err := os.ReadFile(filepath.Join(f.host.sys.Root, "etc/systemd/system/backupload-webui.service"))
+	if err != nil || !strings.Contains(string(unit), "ExecStart=/usr/local/bin/backupload -c "+path+" serve") {
+		t.Fatalf("web UI unit: %v\n%s", err, unit)
+	}
+
+	// --no-webui on a later install removes the web UI service again.
+	stdout, _, code = f.run("-c", path, "service", "install", "--no-webui")
+	if code != exitOK || !strings.Contains(stdout, "removed /etc/systemd/system/backupload-webui.service") {
+		t.Fatalf("reinstall with --no-webui: exit %d\n%s", code, stdout)
+	}
+
+	// Without credentials it is skipped with an explanation; the schedule is still installed.
+	path = writeCLIConfig(t, twoTaskConfig)
+	f = newFakeServiceHost(t, "systemd")
+	_, stderr, code = f.run("-c", path, "service", "install")
+	if code != exitOK || !strings.Contains(stderr, "not installing the web UI service") {
+		t.Fatalf("incomplete [webui]: exit %d %s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(f.host.sys.Root, "etc/systemd/system/backupload-webui.service")); err == nil {
+		t.Fatal("the web UI service must not be installed without credentials")
 	}
 }

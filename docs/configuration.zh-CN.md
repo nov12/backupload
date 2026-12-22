@@ -29,13 +29,19 @@
 
 拼错的键（例如 `stall_timout`）不会被静默忽略，`validate` / `run` 会给出 `unknown config key` 警告。
 
+## 相对路径
+
+相对路径（`work_dir`、`state_file`、`log_file`、`output_dir`、`sources`、local/nfs/smb 存储的根目录、各 `*_file`、`age_recipient = "file:..."`、`webui.tls_*_file`）都相对于配置文件所在目录，而不是启动 backupload 时的当前目录，因此 cron、systemd 和 Web 界面总是共用同一个状态文件和运行锁。`plan` 会显示解析后的路径。
+
+**从 0.1 升级**（0.1 按当前目录解析相对路径）：在你切换之前什么都不会变。只要之前运行留下的文件（状态文件、日志文件、输出目录或备份源）只能相对于启动 backupload 时的目录找到，它就继续按那个目录解析相对路径，行为与之前完全相同，并且每个命令都会输出“compatibility mode”警告，列出应当设置的绝对路径。切换方法：在配置文件里改用绝对路径，或把这些文件移到配置文件旁边；状态文件出现在配置文件旁边后，兼容模式即结束。兼容模式下 `service install` 会拒绝执行，因为服务从另一个目录启动。兼容模式将在以后的版本中移除。0.1 记录在状态文件里的归档路径会在第一次运行时转换为绝对路径。
+
 ## 配置项
 
 | 配置项 | 说明 |
 |---|---|
 | `global.log_file` | 运行日志同时写入该文件（空表示只输出到控制台） |
 | `global.log_level` | `debug` / `info` / `warn` / `error`，默认 `info` |
-| `global.work_dir` | 工作目录，默认 `./data`，存放状态文件、待传归档、临时文件和运行锁 |
+| `global.work_dir` | 工作目录，默认为配置文件旁边的 `./data`，存放状态文件、待传归档、临时文件和运行锁 |
 | `global.state_file` | 状态文件，默认 `{work_dir}/state.json` |
 | `global.upload_timeout` | 单个文件单次上传的总时长上限，默认 `"0"`（不限制） |
 | `global.stall_timeout` | 连续多久没有发出数据就判定卡死并重试，默认 `"10m"`，`"0"` 关闭 |
@@ -91,7 +97,7 @@ password_file = "/run/secrets/nas"            # 从文件读取（去掉末尾�
 password_file = "${CREDENTIALS_DIRECTORY}/nas"  # 路径里也可以用 ${变量名}（如 systemd LoadCredential）
 ```
 
-S3 对应 `access_key_file` / `secret_key_file`。同一字段不能同时设置值和 `_file`。只有整个值形如 `${NAME}` 时才会替换，普通密码里出现 `$` 不受影响。`show` 只显示 `password_set`，不会输出密码本身。
+S3 对应 `access_key_file` / `secret_key_file`。同一字段不能同时设置值和 `_file`。只有整个值形如 `${NAME}` 时才会替换，普通密码里出现 `$` 不受影响。`plan -f json` 只显示 `password_set`，不会输出密码本身。`_file` 的相对路径相对于配置文件所在目录。
 
 ## 超时与重试
 
@@ -154,7 +160,7 @@ remote_path = "/backup/default/"
 
 ## 运行锁、中断与本地目录
 
-- `run` 期间持有 `work_dir/backupload.lock`。上一次运行（例如一个很大的上传）还没结束时再次启动会直接报错退出，错误里带有持锁进程的 PID。锁由操作系统管理，进程异常退出后自动释放。
+- `run` 期间持有 `work_dir/backupload.lock`。上一次运行（例如一个很大的上传）还没结束时再次启动会在片刻后报错退出，错误里带有持锁进程的 PID。锁由操作系统管理，进程异常退出后自动释放。`status` 会显示是否有运行正在进行。
 - 第一次 Ctrl-C / SIGTERM：中止正在进行的打包或上传，清理临时文件，保存状态后退出；已生成但没传完的归档留在待传目录，下次继续。卡在无法中断的系统调用里时，再按一次 Ctrl-C 强制退出。
 - `run` 会自动创建 `work_dir`、状态文件所在目录、各任务的 `output_dir` 和待传目录；状态文件不存在时自动初始化。
 - 配置了 `log_file` 时会先尝试创建其目录和文件；不可写时输出 `WARN` 并只输出到控制台，不中断任务。
@@ -163,8 +169,9 @@ remote_path = "/backup/default/"
 
 - `encrypt = true` 却没有配置密钥时，`validate` 给出警告，`run` 记录警告后不加密继续执行。
 - 增量判断用的哈希取自**压缩后、加密前**的内容，更换密钥不会导致重新上传。
-- **age**（推荐）：用 `age_recipient` 配置公钥（`age-keygen` 生成）。解密：`age -d -i key.txt -o x.tar.zst x.tar.zst.age`。
-- **openssl**：用 `password` / `password_file` 配置口令，与 OpenSSL 兼容。解密：`openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in x.tar.gz.enc -out x.tar.gz`。该模式没有完整性校验，优先选 age。
+- **age**（推荐）：用 `age_recipient` 配置公钥（`age-keygen` 生成），或只配置 `password`。
+- **openssl**：用 `password` / `password_file` 配置口令，与 OpenSSL 兼容。该模式没有完整性校验，优先选 age。
+- 解密：`backupload decrypt x.tar.gz.enc`（交互输入密码；`--task <任务名>` 从配置文件读取密码，`-i key.txt` 指定 age 私钥文件，`-o -` 输出到标准输出）。只有解密成功后才会生成结果文件，并且绝不会写进工作目录（下次运行会上传其中待传目录里的文件）。不用 backupload 时：`age -d -i key.txt -o x.tar.zst x.tar.zst.age`，或 `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in x.tar.gz.enc -out x.tar.gz`。
 - 加密会同时隐藏内部的文件名和目录结构；未加密的 zip / tar 文件列表是明文，任何人都能看到。
 - 归档本身的文件名（如 `documents_20261216.tar.zst.age`）不会被加密。不想在远端暴露任务名时，让 `filename_template` 不含 `{task}`（例如 `backup_{date}_{time}`），并给每个任务设置各自的 `remote_path` 或 `subdir`，避免不同任务的归档同名覆盖。
 

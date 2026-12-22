@@ -61,7 +61,7 @@ tar -xzf backupload_<version>_linux_amd64.tar.gz
 - Memory: plan for at least 64 MB of RAM for the command line and 128 MB for the web UI. Use `archive_format = "tar.gz"` on routers: measured on x86_64, a run with `tar.gz` peaks at about 16 MiB, while `tar.zst` needs about 35 MiB and with `compression_level = "best"` about 68 MiB. The web UI uses about 12 MiB idle and 21 MiB during a run, plus the 10–15 MB the MIPS packages unpack into.
 - Keep `work_dir` (state and archives waiting for upload) on USB storage, not on the internal flash: every archive is written there before it is uploaded. `/tmp` is RAM and is cleared on reboot.
 - HTTPS targets (WebDAV, S3, FTPS) need CA certificates: `opkg install ca-bundle` (`apk add ca-bundle` on releases that use apk).
-- Time zone: OpenWrt's `TZ` setting (e.g. `CST-8`) is not understood, so dates in file names would be UTC. Put a zone name in front of the command, e.g. `TZ=Asia/Shanghai`; backupload carries its own time zone database.
+- Time zone: OpenWrt's `TZ` setting (e.g. `CST-8`) is not understood, so dates in file names would be UTC. `service install` uses the zone name from the system settings; when you run backupload by hand, put a zone name in front, e.g. `TZ=Asia/Shanghai backupload run`. backupload carries its own time zone database.
 
 **Install**
 
@@ -83,36 +83,17 @@ Typical sources on a router are its settings (`/etc/config`, `/etc/dropbear`, `/
 **Schedule it** (daily at 03:30):
 
 ```sh
-echo '30 3 * * * TZ=Asia/Shanghai /usr/bin/backupload -c /etc/backupload/config.toml run' >> /etc/crontabs/root
-/etc/init.d/cron enable
-/etc/init.d/cron restart
+backupload -c /etc/backupload/config.toml service install --at 03:30
+backupload -c /etc/backupload/config.toml service status
 ```
 
-cron discards the output, so set `global.log_file` (on the USB drive) to keep a log.
-
-**Web UI as a service**: save this as `/etc/init.d/backupload`, then run `chmod +x /etc/init.d/backupload && /etc/init.d/backupload enable && /etc/init.d/backupload start`. Its log is in `logread`.
-
-```sh
-#!/bin/sh /etc/rc.common
-START=99
-USE_PROCD=1
-
-start_service() {
-	procd_open_instance
-	procd_set_param command /usr/bin/backupload -c /etc/backupload/config.toml serve
-	procd_set_param env TZ=Asia/Shanghai
-	procd_set_param respawn
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
-}
-```
+This adds a line to `/etc/crontabs/root` and enables cron. The run uses the time zone chosen under System → System (backupload reads its name with `uci`, since `TZ=CST-8` is not understood), and its output goes to the system log: `logread -e backupload`. With the web UI package and a complete `[webui]` section, it also installs `/etc/init.d/backupload`, which starts the web UI at boot under procd and restarts it if it stops. `--print` shows the crontab line and the script without changing anything; `service uninstall` removes both and leaves the rest of the crontab alone.
 
 The web UI listens on `127.0.0.1:8080` by default. To open it from the LAN, set `webui.listen = "192.168.1.1:8080"` (the router's LAN address), or keep the default and use `ssh -L 8080:127.0.0.1:8080 root@192.168.1.1`.
 
 ## NAS
 
-Run backupload as root (or an administrator) so it can read every shared folder, and keep the binary, `config.toml` and `work_dir` on a data volume: system updates can replace the system partition.
+Run backupload as root (or an administrator) so it can read every shared folder, and keep the binary, `config.toml` and `work_dir` on a data volume: system updates can replace the system partition. NAS systems manage scheduled tasks in their own interface, so `service install` does not write to them; `backupload -c <config> service install --print --init cron` prints the exact commands to enter there.
 
 ### Synology DSM
 
@@ -162,44 +143,21 @@ sudo install -d -m 0700 /etc/backupload
 sudo install -m 0600 config.toml /etc/backupload/config.toml   # it holds passwords
 ```
 
-Schedule with a systemd timer; `Persistent=true` catches up on a run missed while the machine was off:
-
-```ini
-# /etc/systemd/system/backupload.service
-[Unit]
-Description=backupload run
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/backupload -c /etc/backupload/config.toml run
-```
-
-```ini
-# /etc/systemd/system/backupload.timer
-[Unit]
-Description=Daily backupload run
-
-[Timer]
-OnCalendar=*-*-* 03:30:00
-RandomizedDelaySec=10m
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
+Check the configuration and the targets, then schedule a daily run with a systemd timer:
 
 ```sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now backupload.timer
+sudo backupload -c /etc/backupload/config.toml validate --remote
+sudo backupload -c /etc/backupload/config.toml service install --at 03:30
 systemctl list-timers backupload.timer      # next run
 journalctl -u backupload.service            # output of past runs
+backupload -c /etc/backupload/config.toml status
 ```
 
-Or with cron: `30 3 * * * /usr/local/bin/backupload -c /etc/backupload/config.toml run`.
+`service install` writes `backupload.service` and `backupload.timer` to `/etc/systemd/system` (`Persistent=true` catches up on a run missed while the machine was off) and, with the web UI package and a complete `[webui]` section, `backupload-webui.service`. Run it again to change the times (`--at 01:00,13:00`) or what is installed: components left out (`--no-schedule`, `--no-webui`) are removed. `--user backup` runs both as another user; `--print` shows the units without installing them; `service uninstall` removes them. Units you wrote by hand under the same names are never replaced without `--force`.
 
-For the web UI as a service, behind a reverse proxy and with in-place upgrades, see [Web UI](web-ui.md#as-a-systemd-service). With in-place upgrades, install the binary in a directory the service user can write, e.g. `/opt/backupload/`.
+Without systemd (e.g. Alpine with OpenRC), `service install --print --init cron` prints the crontab line to add with `crontab -e`.
+
+For the web UI as a service, behind a reverse proxy and with in-place upgrades, see [Web UI](web-ui.md#as-a-service). With in-place upgrades, install the binary in a directory the service user can write, e.g. `/opt/backupload/`.
 
 ## Raspberry Pi and other boards
 
@@ -242,7 +200,8 @@ The FreeBSD packages are built from the same code but have not been tested on a 
 ## Upgrading
 
 - **Read the release's "Upgrade notes" first.** The configuration and the state file carry over.
-- Command line: unpack the new package and move the binary over the old one, e.g. `mv backupload /usr/bin/backupload`. `mv` replaces the file in one step, also while backupload is running; `cp` over a running binary fails with "Text file busy". The next scheduled run uses the new version.
+- Command line: `sudo backupload upgrade` downloads the package for this platform and flavour, checks it against `checksums.txt`, runs it once and only then replaces the binary; `backupload upgrade --check` only reports whether a newer release exists. A run in progress keeps going with the old version, the next scheduled run uses the new one, and a web UI service keeps the old version until it restarts (the command says how).
+- By hand: unpack the new package and move the binary over the old one, e.g. `mv backupload /usr/bin/backupload`. `mv` replaces the file in one step, also while backupload is running; `cp` over a running binary fails with "Text file busy".
 - Web UI: click "Upgrade now" in the banner ([how it works](web-ui.md#in-place-upgrades)). It downloads the package to the temporary directory (RAM on most routers) and needs free space next to the binary for the new one. If either is short, the upgrade stops, the old version keeps running, and you can upgrade by hand as above.
 
 ## Not supported yet

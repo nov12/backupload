@@ -17,7 +17,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/nov12/backupload/
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o backupload .
 ```
 
-Web 界面的代码和资源（`internal/webui`、`internal/selfupdate`）只在 `-tags webui` 时编译进去，命令行版不包含它们。
+Web 界面的代码和资源（`internal/webui`）只在 `-tags webui` 时编译进去，命令行版不包含它们。`internal/selfupdate` 两种构建都有：Web 界面和 `backupload upgrade` 都用它。
 
 ## 测试
 
@@ -27,7 +27,18 @@ go test -tags webui ./...
 go test -race ./... && go test -race -tags webui ./...   # 需要 C 编译器
 ```
 
-CI 同时运行这两种构建的 `gofmt`、`go vet` 和带 `-race` 的测试。
+CI 同时运行这两种构建的 `gofmt`、`go vet`、[staticcheck](https://staticcheck.dev/) 和带 `-race` 的测试。本地运行 staticcheck 时使用与 CI 相同的固定版本：
+
+```bash
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags webui ./...
+```
+
+## 命令
+
+每个命令都只在 `internal/cli` 中声明一次（`app.go` 里的 `commands()`）：名称、位置参数（`args`、`minArgs`、`maxArgs`）、参数、简介和帮助文本。框架允许参数出现在任意位置（`run docs --dry-run`），`-h` 输出帮助并以 0 退出，多余的位置参数和未知参数以退出码 2 报错，因此任何命令都不会悄悄忽略命令行的一部分。`internal/cli/commands_test.go` 对所有命令（包括以后新增的）检查这些规则，还检查同一个短参数在所有命令中含义相同、两份 README 都列出了全部命令。命令行用法错误返回 `usageError`（退出码 2），其他失败退出码为 1；日志和命令行输出保持英文。
+
+要淘汰一个命令时不要直接删除，而是把 `deprecated` 设为替代用法。这样它仍然可用、输出不变，每次使用都会在 stderr（不是脚本会解析的 stdout）上提示替代用法，并在帮助中列在“Deprecated”下；`commands_test.go` 会检查这些规则，以及两份 README 仍然提到它。只有在之后的版本才真正移除，并在两份更新日志的 `移除` 中写明。现有安装依赖的行为也照此处理：保持可用，并用警告说明如何切换，就像相对路径的兼容模式那样（`internal/config/paths.go`）。
 
 ## Web 界面翻译
 
@@ -44,14 +55,17 @@ Web 界面的所有可见文案都在 `internal/webui/locales/en.json` 和 `zh-C
 ├── assets/icon/            # 图标源文件（SVG 与各尺寸 PNG）
 ├── CHANGELOG.md            # 各版本的变化（英文；中文为 CHANGELOG.zh-CN.md）
 ├── docs/                   # 文档（安装指南、配置、Web 界面）与截图
-├── config.toml             # 带注释的示例配置（随发布包分发）
-├── main.go
+├── config.toml             # 带注释的示例配置（随发布包分发，`init` 写出的就是它）
+├── main.go                 # 嵌入 config.toml 并运行 internal/cli
 ├── tools/release/          # 更新日志检查、升级版本号、生成 Release 说明（不属于程序本身）
 └── internal/
-    ├── cli/                # 参数解析与命令；serve.go 仅 webui 构建，serve_stub.go 为其余构建
-    ├── config/             # TOML 解析、默认值、密钥读取、校验、模板
-    ├── runner/             # 执行链：收集 → 打包 → 哈希 → 加密 → 上传 → 保留；运行锁、状态文件
-    ├── selfupdate/         # 从 GitHub Releases 下载、校验并替换程序（仅 serve 使用）
+    ├── cli/                # 命令、参数与帮助；serve.go 仅 webui 构建，serve_stub.go 为其余构建
+    ├── config/             # TOML 解析、默认值、密钥读取、校验、模板；paths.go 解析相对路径
+    ├── runner/             # 执行链：收集 → 打包 → 哈希 → 加密 → 上传 → 保留；运行锁、状态文件、
+    │                       # 上传目标检查（validate --remote）与解密
+    ├── selfupdate/         # 从 GitHub Releases 下载、校验并替换程序（serve 与 upgrade 使用）
+    ├── service/            # service install：systemd 单元、OpenWrt 的 cron 与 procd、打印 crontab 行
+    ├── status/             # 从状态文件、待传目录和运行锁汇总任务状态（status 命令与 Web 界面共用）
     └── webui/              # Web 界面：路由、登录与 CSRF、任务运行、升级横幅、模板与静态资源，
                             # 以及 locales/en.json、locales/zh-CN.json 两份翻译
 ```

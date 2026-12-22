@@ -1,18 +1,20 @@
 package main
 
 import (
-	"fmt"
+	_ "embed"
 	"os"
+	_ "time/tzdata" // embed IANA timezone database for systems without /usr/share/zoneinfo (e.g. OpenWRT)
 
 	"github.com/nov12/backupload/internal/cli"
-	_ "time/tzdata" // embed IANA timezone database for systems without /usr/share/zoneinfo (e.g. OpenWRT)
 )
+
+// exampleConfig is the commented example shipped in every release; `init` writes it.
+//
+//go:embed config.toml
+var exampleConfig []byte
 
 // main wires CLI execution and process exit handling.
 func main() {
-	app := cli.NewApp(os.Stdout, os.Stderr)
-	if err := app.Run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "Error:", err)
-		os.Exit(1)
-	}
+	cli.ExampleConfig = exampleConfig
+	os.Exit(cli.NewApp(os.Stdout, os.Stderr).Main(os.Args[1:]))
 }

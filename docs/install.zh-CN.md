@@ -61,7 +61,7 @@ tar -xzf backupload_<version>_linux_amd64.tar.gz
 - 内存：命令行版建议至少 64 MB 内存，Web 版至少 128 MB。路由器上请用 `archive_format = "tar.gz"`：在 x86_64 上实测，`tar.gz` 一次运行的内存峰值约 16 MiB，`tar.zst` 约 35 MiB，加上 `compression_level = "best"` 约 68 MiB。Web 界面空闲时约 12 MiB、运行任务时约 21 MiB，MIPS 版还要再加上解压占用的 10–15 MB。
 - `work_dir`（状态文件和待上传的归档）请放在 U 盘上，不要放在内置闪存：每个归档上传前都要先写到这里。`/tmp` 在内存里，重启后清空。
 - 上传到 HTTPS 目标（WebDAV、S3、FTPS）需要 CA 证书：`opkg install ca-bundle`（使用 apk 的版本为 `apk add ca-bundle`）。
-- 时区：程序不认 OpenWrt 的 `TZ` 写法（如 `CST-8`），文件名里的日期会变成 UTC。在命令前加上时区名，例如 `TZ=Asia/Shanghai`；程序自带时区数据库。
+- 时区：程序不认 OpenWrt 的 `TZ` 写法（如 `CST-8`），文件名里的日期会变成 UTC。`service install` 会使用系统设置里的时区名称；手动运行时在命令前加上时区名，例如 `TZ=Asia/Shanghai backupload run`。程序自带时区数据库。
 
 **安装**
 
@@ -83,36 +83,17 @@ backupload version
 **定时运行**（每天 03:30）：
 
 ```sh
-echo '30 3 * * * TZ=Asia/Shanghai /usr/bin/backupload -c /etc/backupload/config.toml run' >> /etc/crontabs/root
-/etc/init.d/cron enable
-/etc/init.d/cron restart
+backupload -c /etc/backupload/config.toml service install --at 03:30
+backupload -c /etc/backupload/config.toml service status
 ```
 
-cron 不保留输出，请设置 `global.log_file`（放在 U 盘上）来保存日志。
-
-**把 Web 界面作为服务运行**：把下面的内容保存为 `/etc/init.d/backupload`，然后执行 `chmod +x /etc/init.d/backupload && /etc/init.d/backupload enable && /etc/init.d/backupload start`。日志用 `logread` 查看。
-
-```sh
-#!/bin/sh /etc/rc.common
-START=99
-USE_PROCD=1
-
-start_service() {
-	procd_open_instance
-	procd_set_param command /usr/bin/backupload -c /etc/backupload/config.toml serve
-	procd_set_param env TZ=Asia/Shanghai
-	procd_set_param respawn
-	procd_set_param stdout 1
-	procd_set_param stderr 1
-	procd_close_instance
-}
-```
+它会在 `/etc/crontabs/root` 里加一行并启用 cron。运行时使用「系统 → 系统」中选择的时区（backupload 通过 `uci` 读取时区名称，因为它不认识 `TZ=CST-8` 这种写法），输出写入系统日志：`logread -e backupload`。使用 Web 界面版本且 `[webui]` 配置完整时，还会安装 `/etc/init.d/backupload`，由 procd 开机启动 Web 界面，停止后自动重启。`--print` 只显示 crontab 行和脚本，不做任何修改；`service uninstall` 删除两者，crontab 里的其他内容保持不变。
 
 Web 界面默认监听 `127.0.0.1:8080`。要从局域网访问，可以设置 `webui.listen = "192.168.1.1:8080"`（路由器的局域网地址），或者保持默认，用 `ssh -L 8080:127.0.0.1:8080 root@192.168.1.1` 转发。
 
 ## NAS
 
-请以 root（或管理员）身份运行，这样才能读取所有共享文件夹；程序、`config.toml` 和 `work_dir` 都放在数据卷上，因为系统升级可能会替换系统分区。
+请以 root（或管理员）身份运行，这样才能读取所有共享文件夹；程序、`config.toml` 和 `work_dir` 都放在数据卷上，因为系统升级可能会替换系统分区。NAS 系统在自己的界面里管理计划任务，所以 `service install` 不会改动它们；用 `backupload -c <配置文件> service install --print --init cron` 可以打印出要在那里填写的命令。
 
 ### 群晖 DSM
 
@@ -162,44 +143,21 @@ sudo install -d -m 0700 /etc/backupload
 sudo install -m 0600 config.toml /etc/backupload/config.toml   # 里面有密码
 ```
 
-用 systemd 定时器定时运行；`Persistent=true` 会在关机错过运行后补跑一次：
-
-```ini
-# /etc/systemd/system/backupload.service
-[Unit]
-Description=backupload run
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/backupload -c /etc/backupload/config.toml run
-```
-
-```ini
-# /etc/systemd/system/backupload.timer
-[Unit]
-Description=Daily backupload run
-
-[Timer]
-OnCalendar=*-*-* 03:30:00
-RandomizedDelaySec=10m
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
+检查配置和上传目标，再用 systemd 定时器每天运行一次：
 
 ```sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now backupload.timer
+sudo backupload -c /etc/backupload/config.toml validate --remote
+sudo backupload -c /etc/backupload/config.toml service install --at 03:30
 systemctl list-timers backupload.timer      # 下次运行时间
 journalctl -u backupload.service            # 历次运行的输出
+backupload -c /etc/backupload/config.toml status
 ```
 
-也可以用 cron：`30 3 * * * /usr/local/bin/backupload -c /etc/backupload/config.toml run`。
+`service install` 会在 `/etc/systemd/system` 下写入 `backupload.service` 和 `backupload.timer`（`Persistent=true` 会在关机错过运行后补跑一次）；使用 Web 界面版本且 `[webui]` 配置完整时，还会写入 `backupload-webui.service`。再次执行即可修改时间（`--at 01:00,13:00`）或安装内容：没有选中的组件（`--no-schedule`、`--no-webui`）会被删除。`--user backup` 以其他用户运行；`--print` 只显示单元文件，不安装；`service uninstall` 删除它们。手动写过的同名单元文件，不加 `--force` 绝不会被替换。
 
-Web 界面作为服务运行、放在反向代理之后以及在线升级，见 [Web 界面](web-ui.zh-CN.md#作为系统服务运行systemd)。要使用在线升级，请把程序装在服务用户可写的目录，例如 `/opt/backupload/`。
+没有 systemd 的系统（如使用 OpenRC 的 Alpine），用 `service install --print --init cron` 打印 crontab 行，再用 `crontab -e` 添加。
+
+Web 界面作为服务运行、放在反向代理之后以及在线升级，见 [Web 界面](web-ui.zh-CN.md#作为系统服务运行)。要使用在线升级，请把程序装在服务用户可写的目录，例如 `/opt/backupload/`。
 
 ## 树莓派和其他开发板
 
@@ -242,7 +200,8 @@ FreeBSD 安装包和其他平台用同一份代码构建，但还没有在真实
 ## 升级
 
 - **升级前先看该版本 Release 说明里的“升级注意”。** 配置和状态文件都会保留。
-- 命令行版：解压新安装包，用新程序覆盖旧程序，例如 `mv backupload /usr/bin/backupload`。`mv` 一步完成替换，程序正在运行时也可以；用 `cp` 覆盖正在运行的程序会报 “Text file busy”。下一次定时运行就会用上新版本。
+- 命令行：`sudo backupload upgrade` 会下载本平台、本版本类型的安装包，按 `checksums.txt` 校验，先运行一次新程序，确认无误后才替换；`backupload upgrade --check` 只报告是否有新版本。正在进行的运行继续使用旧版本，下一次定时运行用上新版本；作为服务运行的 Web 界面在重启前仍是旧版本（命令会提示如何重启）。
+- 手动升级：解压新安装包，用新程序覆盖旧程序，例如 `mv backupload /usr/bin/backupload`。`mv` 一步完成替换，程序正在运行时也可以；用 `cp` 覆盖正在运行的程序会报 “Text file busy”。
 - Web 版：点页面顶部横幅里的“立即升级”（[工作方式](web-ui.zh-CN.md#在线升级)）。安装包会先下载到临时目录（多数路由器上在内存里），还需要在程序旁边有放得下新程序的空间。任何一项不够，升级都会停止，旧版本继续运行，这时按上面的方法手动升级即可。
 
 ## 暂不支持

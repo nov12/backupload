@@ -12,7 +12,9 @@ import (
 //
 //	0/1: shared work_dir/pending, retention guessed from file names
 //	2:   per-task pending dirs, retention tracked in RetainedArchives
-const currentStateVersion = 2
+//	3:   archive paths are absolute (earlier versions could record paths
+//	     relative to the working directory)
+const currentStateVersion = 3
 
 // State stores task-level execution metadata for incremental behavior.
 type State struct {

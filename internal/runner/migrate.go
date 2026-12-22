@@ -4,9 +4,58 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/nov12/backupload/internal/config"
 )
+
+// absolutizeStatePaths makes the archive paths of the state absolute.
+// Versions before config-relative paths recorded them as configured, so a
+// relative output_dir or work_dir left paths relative to the working
+// directory of that run. They are resolved against the config directory
+// (where they point now) or else the current directory, whichever exists;
+// a path that exists in neither is resolved against the config directory
+// and dropped by the next scan as before.
+func (engine *Engine) absolutizeStatePaths(configDir string, state *State) {
+	cwd, _ := os.Getwd()
+	changed := 0
+	resolve := func(p string) string {
+		if strings.TrimSpace(p) == "" || filepath.IsAbs(p) {
+			return p
+		}
+		changed++
+		var candidates []string
+		for _, base := range []string{configDir, cwd} {
+			if base != "" {
+				candidates = append(candidates, filepath.Join(base, p))
+			}
+		}
+		for _, candidate := range candidates {
+			if _, err := os.Stat(candidate); err == nil {
+				return candidate
+			}
+		}
+		if len(candidates) > 0 {
+			return candidates[0]
+		}
+		return p
+	}
+	for name, ts := range state.Tasks {
+		for i, p := range ts.PendingArchives {
+			ts.PendingArchives[i] = resolve(p)
+		}
+		for i, p := range ts.RetainedArchives {
+			ts.RetainedArchives[i] = resolve(p)
+		}
+		ts.PendingArchives = dedupeArchivePaths(ts.PendingArchives)
+		ts.RetainedArchives = dedupeArchivePaths(ts.RetainedArchives)
+		ts.LastArchivePath = resolve(ts.LastArchivePath)
+		state.Tasks[name] = ts
+	}
+	if changed > 0 {
+		engine.logger.Infof("migration: made %d relative archive path(s) in the state file absolute", changed)
+	}
+}
 
 // migrateLegacyLayout upgrades files and state written by versions that used a
 // single shared work_dir/pending directory and guessed task ownership of

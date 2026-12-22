@@ -17,7 +17,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/nov12/backupload/
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o backupload .
 ```
 
-The web UI code and assets (`internal/webui`, `internal/selfupdate`) are only compiled in with `-tags webui`; the CLI build contains none of it.
+The web UI code and assets (`internal/webui`) are only compiled in with `-tags webui`; the CLI build contains none of it. `internal/selfupdate` is in both builds: the web UI and `backupload upgrade` use it.
 
 ## Testing
 
@@ -27,7 +27,18 @@ go test -tags webui ./...
 go test -race ./... && go test -race -tags webui ./...   # needs a C compiler
 ```
 
-CI runs `gofmt`, `go vet` and the tests with `-race` for both builds.
+CI runs `gofmt`, `go vet`, [staticcheck](https://staticcheck.dev/) and the tests with `-race` for both builds. Run staticcheck locally with the version CI pins:
+
+```bash
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -tags webui ./...
+```
+
+## Commands
+
+Every command is declared once in `internal/cli` (`commands()` in `app.go`): its name, positional arguments (`args`, `minArgs`, `maxArgs`), flags, summary and help text. The framework parses flags anywhere among the arguments (`run docs --dry-run`), turns `-h` into help with exit code 0, and rejects extra arguments and unknown flags with exit code 2, so no command can silently ignore part of its command line. `internal/cli/commands_test.go` checks this for every command, including new ones, and also that a short flag means the same long flag everywhere and that both READMEs list every command. Mistakes on the command line return a `usageError` (exit code 2), other failures exit with 1. Logs and CLI output stay English.
+
+To retire a command, do not remove it: set `deprecated` to its replacement. It then keeps working with the same output, prints a warning naming the replacement on stderr (never stdout, which scripts parse), and is listed under "Deprecated" in the help; `commands_test.go` checks all of this and that both READMEs still mention it. Remove it in a later release only, with an entry under `Removed` in both changelogs. Behaviour that existing installations rely on gets the same treatment: keep it working with a warning that says how to switch, as compatibility mode does for relative paths (`internal/config/paths.go`).
 
 ## Web UI translations
 
@@ -44,14 +55,17 @@ Every visible text of the web UI lives in `internal/webui/locales/en.json` and `
 ├── assets/icon/            # icon sources (SVG and PNG sizes)
 ├── CHANGELOG.md            # changes per release (English; CHANGELOG.zh-CN.md in Chinese)
 ├── docs/                   # documentation (install guides, configuration, web UI) and screenshots
-├── config.toml             # commented example configuration, shipped in releases
-├── main.go
+├── config.toml             # commented example configuration, shipped in releases and written by `init`
+├── main.go                 # embeds config.toml and runs internal/cli
 ├── tools/release/          # changelog checks, version bumps and release notes (not part of the program)
 └── internal/
-    ├── cli/                # flags and commands; serve.go is webui-only, serve_stub.go for other builds
-    ├── config/             # TOML parsing, defaults, secrets, validation, templates
-    ├── runner/             # pipeline: collect → archive → hash → encrypt → upload → retention; run lock, state file
-    ├── selfupdate/         # download, verify and replace the binary from GitHub Releases (used by serve only)
+    ├── cli/                # commands, flags and help; serve.go is webui-only, serve_stub.go for other builds
+    ├── config/             # TOML parsing, defaults, secrets, validation, templates; paths.go resolves relative paths
+    ├── runner/             # pipeline: collect → archive → hash → encrypt → upload → retention; run lock, state file,
+    │                       # target checks (validate --remote) and decryption
+    ├── selfupdate/         # download, verify and replace the binary from GitHub Releases (serve and upgrade)
+    ├── service/            # service install: systemd units, OpenWrt cron + procd, printed crontab lines
+    ├── status/             # task status from state file, pending dirs and run lock (status command and web UI)
     └── webui/              # web UI: routes, login and CSRF, jobs, upgrade banner, templates, static files,
                             # and the translations in locales/en.json and locales/zh-CN.json
 ```
