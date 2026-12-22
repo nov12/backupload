@@ -6,6 +6,36 @@ What changed in each release, and what to do when upgrading.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Relative paths in `config.toml` are now relative to the directory of the config file**, so cron, `service install` and the web UI always use the same state file and run lock. Existing installations keep working unchanged: while files of earlier runs (state file, log file, output directories, sources) are only found relative to the directory backupload is started in, it keeps resolving relative paths there (compatibility mode), and every command prints a warning with the absolute paths to set. Switch by setting absolute paths, or by moving those files next to `config.toml`; `service install` refuses to run until then. Compatibility mode will be removed in a later release. Archive paths that 0.1.0 recorded in the state file are made absolute on the first run.
+
+### Added
+
+- `service install` / `uninstall` / `status`: schedules a daily `run` (systemd timer, or cron on OpenWrt with the time zone from the router's settings) and, in the web UI flavour, starts `serve` at boot (systemd or procd). Choose the times with `--at 03:30,15:30` and the user with `--user`; `--print` shows what to enter by hand on NAS systems with their own task scheduler. Running it again with fewer components removes the ones left out; files it did not write are only replaced with `--force`.
+- `status`: last result, last run, last success and archives waiting for upload of every task, and whether a run is in progress. Exit code 1 when a task needs attention; `--max-age 26h` also reports backups that are too old, `-f json` suits monitoring.
+- `upgrade` (and `upgrade --check`) installs the latest release from the command line, in both flavours, verified against `checksums.txt` like the web UI's in-place upgrade.
+- `validate --remote` logs in to every upload target and looks up a file there, so wrong addresses, passwords or buckets show up before the first run. Write-only S3 keys and upload-only WebDAV shares pass with a note.
+- `decrypt` decrypts `.enc` (OpenSSL) and `.age` archives with a password (asked for, from a file, or from the task's configuration) or an age identity file. The result only appears once decryption succeeded, and never inside a work directory, whose pending archives the next run would upload.
+- `init` writes the commented example configuration with mode 0600 and never replaces an existing file without `--force`.
+- `plan -f json`, and `plan <task>...` for single tasks; `plan` also shows the config file, work directory, state file and log file.
+- Help for every command (`backupload help <command>` or `<command> -h`) and `backupload --version`.
+
+### Changed
+
+- `run`, `plan` and `status` take task names as arguments (`run docs photos`), and flags may come after them. `-t a,b` still works.
+- Mistakes on the command line exit with code 2 instead of 1 (other failures keep 1): unknown flags and unknown task names. Arguments a command does not take are rejected instead of ignored: `validate config.toml` used to check `./config.toml` and now explains `-c`.
+- `run` warns about disabled tasks (`enabled = false`) named on the command line and skips them as before, instead of skipping them silently; the other tasks still run.
+- `show` is deprecated: it still works with the same output, but prints a warning on stderr. Use `plan -a`, or `plan -a -f json` for the same JSON. It will be removed in a later release.
+- A missing config file is reported with how to choose another one (`-c`) or create one (`init`).
+- `-k` / `--keep-going` (the default) is no longer listed in the help; it is still accepted.
+
+### Fixed
+
+- `run docs --dry-run` ignored everything from `docs` on and really ran every task, because flags after a task name were silently dropped. Flags are now read wherever they appear, and no command ignores arguments.
+- `<command> -h` printed the help but failed with `flag: help requested` and exit code 1.
+- With relative paths in the config file, cron, systemd and the web UI used different state files and run locks when started in different directories, so runs could overlap (see Upgrade notes).
+
 ## [v0.1.0] - 2026-12-17
 
 First public release.

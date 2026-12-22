@@ -3,12 +3,9 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/signal"
@@ -16,8 +13,7 @@ import (
 	"strings"
 	"syscall"
 
-	"golang.org/x/term"
-
+	"github.com/nov12/backupload/internal/config"
 	"github.com/nov12/backupload/internal/selfupdate"
 	"github.com/nov12/backupload/internal/webui"
 )
@@ -25,18 +21,34 @@ import (
 // buildVariant is appended to the version string.
 const buildVariant = " (webui)"
 
-// runServe starts the web UI and blocks until SIGINT/SIGTERM.
-func (app *App) runServe(configPath string, args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	fs.SetOutput(app.stderr)
-	subConfig := fs.String("c", configPath, "Path to configuration file")
-	fs.StringVar(subConfig, "config", configPath, "Path to configuration file")
-	listen := fs.String("l", "", "Listen address host:port (overrides webui.listen)")
-	fs.StringVar(listen, "listen", "", "Listen address host:port (overrides webui.listen)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+// releaseAssetPrefix names the release packages of this flavour (see
+// .goreleaser.yaml); upgrade installs the same flavour.
+const releaseAssetPrefix = "backupload-webui"
 
+// webUIServiceProblem says why `service install` cannot set up the web UI
+// service with this config, or returns nil.
+func webUIServiceProblem(cfg config.Config) error {
+	return cfg.WebUI.ServeError()
+}
+
+func serveCommand() *command {
+	return &command{
+		name:    "serve",
+		summary: "Start the web UI",
+		webui:   true,
+		config:  true,
+		details: `Needs webui.username and webui.password_hash in the config (see hash-password).
+To start it at boot, use: backupload service install`,
+		setup: func(app *App, fs *flagSet, opts *globalOptions) func([]string) error {
+			var listen string
+			fs.stringVar(&listen, "l", "listen", "<host:port>", "", "Listen address (overrides webui.listen)")
+			return func([]string) error { return app.runServe(opts.config, listen) }
+		},
+	}
+}
+
+// runServe starts the web UI and blocks until SIGINT/SIGTERM.
+func (app *App) runServe(configPath, listen string) error {
 	// Set only when a previous serve upgraded itself and re-executed this
 	// binary; read (and delete) it before anything else can fail.
 	var handoff *webui.Handoff
@@ -48,7 +60,7 @@ func (app *App) runServe(configPath string, args []string) error {
 		}
 	}
 
-	absConfig, err := filepath.Abs(*subConfig)
+	absConfig, err := filepath.Abs(configPath)
 	if err != nil {
 		return err
 	}
@@ -57,11 +69,11 @@ func (app *App) runServe(configPath string, args []string) error {
 		return err
 	}
 	settings := loaded.WebUI
-	if *listen != "" {
-		if _, _, err := net.SplitHostPort(*listen); err != nil {
-			return fmt.Errorf("--listen %q must be host:port (e.g. 127.0.0.1:8080)", *listen)
+	if listen != "" {
+		if _, _, err := net.SplitHostPort(listen); err != nil {
+			return &usageError{command: "serve", err: fmt.Errorf("--listen %q must be host:port (e.g. 127.0.0.1:8080)", listen)}
 		}
-		settings.Listen = *listen
+		settings.Listen = listen
 	}
 	if err := settings.ServeError(); err != nil {
 		return fmt.Errorf("cannot start the web UI: %w", err)
@@ -127,14 +139,21 @@ func isLoopbackListen(listen string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// runHashPassword prints a bcrypt hash for webui.password_hash.
-func (app *App) runHashPassword(args []string) error {
-	fs := flag.NewFlagSet("hash-password", flag.ContinueOnError)
-	fs.SetOutput(app.stderr)
-	if err := fs.Parse(args); err != nil {
-		return err
+func hashPasswordCommand() *command {
+	return &command{
+		name:    "hash-password",
+		summary: "Generate webui.password_hash for the config file",
+		webui:   true,
+		details: `Asks twice without echo on a terminal; otherwise reads one line from stdin:
+  echo "$PW" | backupload hash-password`,
+		setup: func(app *App, _ *flagSet, _ *globalOptions) func([]string) error {
+			return func([]string) error { return app.runHashPassword() }
+		},
 	}
+}
 
+// runHashPassword prints a bcrypt hash for webui.password_hash.
+func (app *App) runHashPassword() error {
 	password, err := app.readNewPassword()
 	if err != nil {
 		return err
@@ -153,7 +172,7 @@ func (app *App) runHashPassword(args []string) error {
 // readNewPassword asks twice without echo on a terminal, or reads one line
 // from stdin otherwise (e.g. `echo "$PW" | backupload hash-password`).
 func (app *App) readNewPassword() (string, error) {
-	if file, ok := app.stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
+	if file, ok := app.stdinTerminal(); ok {
 		first, err := promptHidden(app.stderr, file, "New web UI password: ")
 		if err != nil {
 			return "", err
@@ -170,21 +189,9 @@ func (app *App) readNewPassword() (string, error) {
 		}
 		return first, nil
 	}
-
-	line, err := bufio.NewReader(app.stdin).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	password := strings.TrimRight(line, "\r\n")
-	return password, webui.CheckPasswordPolicy(password)
-}
-
-func promptHidden(out io.Writer, in *os.File, prompt string) (string, error) {
-	_, _ = fmt.Fprint(out, prompt)
-	data, err := term.ReadPassword(int(in.Fd()))
-	_, _ = fmt.Fprintln(out)
+	password, err := app.readSecretLine()
 	if err != nil {
 		return "", err
 	}
-	return string(data), nil
+	return password, webui.CheckPasswordPolicy(password)
 }

@@ -14,7 +14,8 @@ import (
 //     "$" are never touched).
 //   - A sibling *_file key: password_file = "/run/secrets/nas"
 //     (the file's content, without trailing newline, is used; the path itself
-//     may contain ${NAME} references, e.g. "${CREDENTIALS_DIRECTORY}/nas").
+//     may contain ${NAME} references, e.g. "${CREDENTIALS_DIRECTORY}/nas",
+//     and a relative path is relative to the config file's directory, see paths.go).
 var (
 	wholeEnvRef = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
 	anyEnvRef   = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -22,12 +23,13 @@ var (
 
 // resolveSecrets expands environment references and *_file keys in place.
 func resolveSecrets(cfg *Config) error {
-	if err := resolveOptionSecrets("global", &cfg.Global.BackupOptions); err != nil {
+	r := secretResolver{base: cfg.PathBase}
+	if err := r.options("global", &cfg.Global.BackupOptions); err != nil {
 		return err
 	}
 	for index := range cfg.Tasks {
 		scope := fmt.Sprintf("task %q", cfg.Tasks[index].Name)
-		if err := resolveOptionSecrets(scope, &cfg.Tasks[index].BackupOptions); err != nil {
+		if err := r.options(scope, &cfg.Tasks[index].BackupOptions); err != nil {
 			return err
 		}
 	}
@@ -38,20 +40,20 @@ func resolveSecrets(cfg *Config) error {
 		if storage.Username, err = expandEnvRef(storage.Username, scope+" username"); err != nil {
 			return err
 		}
-		if storage.Password, err = resolveSecretPair(storage.Password, storage.PasswordFile, scope, "password"); err != nil {
+		if storage.Password, err = r.pair(storage.Password, storage.PasswordFile, scope, "password"); err != nil {
 			return err
 		}
-		if storage.AccessKey, err = resolveSecretPair(storage.AccessKey, storage.AccessKeyFile, scope, "access_key"); err != nil {
+		if storage.AccessKey, err = r.pair(storage.AccessKey, storage.AccessKeyFile, scope, "access_key"); err != nil {
 			return err
 		}
-		if storage.SecretKey, err = resolveSecretPair(storage.SecretKey, storage.SecretKeyFile, scope, "secret_key"); err != nil {
+		if storage.SecretKey, err = r.pair(storage.SecretKey, storage.SecretKeyFile, scope, "secret_key"); err != nil {
 			return err
 		}
 		cfg.Storage[name] = storage
 	}
 
 	// A broken [webui] secret only matters to `serve`; never fail CLI commands for it.
-	if hash, err := resolveSecretPair(cfg.WebUI.PasswordHash, cfg.WebUI.PasswordHashFile, "webui", "password_hash"); err != nil {
+	if hash, err := r.pair(cfg.WebUI.PasswordHash, cfg.WebUI.PasswordHashFile, "webui", "password_hash"); err != nil {
 		cfg.WebUI.PasswordHash = ""
 		cfg.WebUI.Problems = append(cfg.WebUI.Problems, err.Error())
 	} else {
@@ -60,8 +62,13 @@ func resolveSecrets(cfg *Config) error {
 	return nil
 }
 
-// resolveOptionSecrets handles the encryption password of a global/task scope.
-func resolveOptionSecrets(scope string, options *BackupOptions) error {
+// secretResolver reads secrets; relative *_file paths are relative to base.
+type secretResolver struct {
+	base string
+}
+
+// options handles the encryption password of a global/task scope.
+func (r secretResolver) options(scope string, options *BackupOptions) error {
 	file := ""
 	if options.PasswordFile != nil {
 		file = *options.PasswordFile
@@ -73,7 +80,7 @@ func resolveOptionSecrets(scope string, options *BackupOptions) error {
 	if options.Password != nil {
 		value = *options.Password
 	}
-	resolved, err := resolveSecretPair(value, file, scope, "password")
+	resolved, err := r.pair(value, file, scope, "password")
 	if err != nil {
 		return err
 	}
@@ -81,14 +88,14 @@ func resolveOptionSecrets(scope string, options *BackupOptions) error {
 	return nil
 }
 
-// resolveSecretPair resolves key / key_file into the effective secret value.
-func resolveSecretPair(value, file, scope, key string) (string, error) {
+// pair resolves key / key_file into the effective secret value.
+func (r secretResolver) pair(value, file, scope, key string) (string, error) {
 	file = strings.TrimSpace(file)
 	if file != "" {
 		if strings.TrimSpace(value) != "" {
 			return "", fmt.Errorf("%s: set either %s or %s_file, not both", scope, key, key)
 		}
-		return readSecretFile(file, fmt.Sprintf("%s %s_file", scope, key))
+		return readSecretFile(file, r.base, fmt.Sprintf("%s %s_file", scope, key))
 	}
 	return expandEnvRef(value, scope+" "+key)
 }
@@ -107,7 +114,8 @@ func expandEnvRef(value, where string) (string, error) {
 }
 
 // readSecretFile reads a secret from a file, expanding ${NAME} in the path.
-func readSecretFile(path, where string) (string, error) {
+// A relative path is relative to base.
+func readSecretFile(path, base, where string) (string, error) {
 	var missing string
 	expanded := anyEnvRef.ReplaceAllStringFunc(path, func(ref string) string {
 		name := anyEnvRef.FindStringSubmatch(ref)[1]
@@ -121,6 +129,7 @@ func readSecretFile(path, where string) (string, error) {
 		return "", fmt.Errorf("%s: path %q references environment variable %s, which is not set", where, path, missing)
 	}
 
+	expanded = absPath(base, expanded)
 	data, err := os.ReadFile(expanded)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", where, err)

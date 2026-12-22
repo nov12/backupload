@@ -104,7 +104,14 @@ func (engine *Engine) Run(ctx context.Context, cfg config.Config, options RunOpt
 	engine.store, engine.state = stateStore, &state
 
 	if state.Version < currentStateVersion {
-		engine.migrateLegacyLayout(cfg, resolvedTasks, &state)
+		base := cfg.PathBase
+		if base == "" {
+			base = cfg.Dir
+		}
+		engine.absolutizeStatePaths(base, &state)
+		if state.Version < 2 {
+			engine.migrateLegacyLayout(cfg, resolvedTasks, &state)
+		}
 		state.Version = currentStateVersion
 		if err := stateStore.Save(state); err != nil {
 			return fmt.Errorf("save migrated state: %w", err)

@@ -74,6 +74,28 @@ func s3ServerSideEncryption(value string) (encrypt.ServerSide, error) {
 	}
 }
 
+// probeAccess is called when looking up an object was refused. A HEAD
+// response has no body, so a wrong secret and a key without read permission
+// both look like 403 there; a one-key listing (GET) tells them apart.
+func (u *s3Uploader) probeAccess(ctx context.Context, remoteDir string) (string, error) {
+	prefix := strings.TrimPrefix(cleanRemotePath(remoteDir), "/")
+	ctx, cancel := context.WithCancel(ctx) // stops the listing after the first result
+	defer cancel()
+	object, ok := <-u.client.ListObjects(ctx, u.bucket, minio.ListObjectsOptions{Prefix: prefix, MaxKeys: 1})
+	if ok && object.Err != nil {
+		return s3AccessResult(minio.ToErrorResponse(object.Err).Code, object.Err)
+	}
+	return "", nil
+}
+
+// s3AccessResult classifies the error of a listing after a refused lookup.
+func s3AccessResult(code string, err error) (string, error) {
+	if code == "AccessDenied" {
+		return "the key may not read or list the bucket; that is fine for a write-only backup key, which only needs to upload", nil
+	}
+	return "", err
+}
+
 // EnsureDir is a no-op: S3 has no directories, keys with a common prefix are
 // enough. (Directory marker objects cost requests and extra permissions.)
 func (u *s3Uploader) EnsureDir(ctx context.Context, remoteDir string) error {

@@ -69,7 +69,7 @@ Download an archive from [Releases](https://github.com/nov12/backupload/releases
 
 ## Quick start
 
-1. Write a `config.toml`. The [`config.toml`](config.toml) in every archive documents all options; a minimal one looks like this:
+1. Write a `config.toml`: `backupload init` writes the commented example from [`config.toml`](config.toml), which documents all options. A minimal one looks like this:
 
    ```toml
    [storage.nas]
@@ -88,20 +88,25 @@ Download an archive from [Releases](https://github.com/nov12/backupload/releases
    remote_path = "/backup/documents/"
    ```
 
+   Relative paths in it (`work_dir` defaults to `./data`) are relative to the directory of the config file ([details](docs/configuration.md#relative-paths), also on upgrading from 0.1).
+
 2. Check it, then try a run that writes the archive locally without uploading:
 
    ```bash
-   backupload validate          # flags typos such as "stall_timout"
+   backupload validate --remote # flags typos such as "stall_timout", then logs in to every target
    backupload plan              # effective paths, timeouts and retries per target
    backupload run --dry-run     # archive into work_dir/dry-run/, no upload
    backupload run
    ```
 
-3. Schedule it, e.g. every night at 03:00 with `crontab -e`:
+3. Schedule it: on systemd and OpenWrt, `service install` sets up a daily run (03:30 by default):
 
-   ```cron
-   0 3 * * * /usr/local/bin/backupload -c /etc/backupload/config.toml run
+   ```bash
+   sudo backupload -c /etc/backupload/config.toml service install --at 03:00
+   backupload -c /etc/backupload/config.toml status   # last results; exit code 1 when something needs attention
    ```
+
+   On NAS systems with their own task scheduler, `service install --print --init cron` shows what to enter there ([install guide](docs/install.md)).
 
 ## Web UI
 
@@ -110,6 +115,7 @@ With the `backupload-webui` flavour:
 ```bash
 backupload hash-password     # prints a bcrypt hash; put it into [webui] password_hash
 backupload serve             # then open http://127.0.0.1:8080
+sudo backupload -c /etc/backupload/config.toml service install   # or start it at boot, with the scheduled run
 ```
 
 ```toml
@@ -118,21 +124,27 @@ username = "admin"
 password_hash = "$2a$10$..."
 ```
 
-It shows every task's last result and the archives waiting for upload, runs tasks on demand, and tails the log file. It speaks English and Chinese, following the browser's language or the switcher at the bottom of every page. It never edits `config.toml` and does not schedule anything; cron keeps doing that, and both share the same run lock. When a new release is out, a banner offers to download it, verify it against `checksums.txt` and restart into it. See [Web UI](docs/web-ui.md) for security, reverse proxies, systemd and upgrades.
+It shows every task's last result and the archives waiting for upload, runs tasks on demand, and tails the log file. It speaks English and Chinese, following the browser's language or the switcher at the bottom of every page. It never edits `config.toml` and does not schedule anything; the scheduled run (`service install` or cron) does that, and both share the same run lock. When a new release is out, a banner offers to download it, verify it against `checksums.txt` and restart into it. See [Web UI](docs/web-ui.md) for security, reverse proxies, systemd and upgrades.
 
 ## Commands
 
 | Command | Description |
 |---|---|
-| `validate` | Check the configuration and print warnings |
-| `show [-f json]` | Print the resolved configuration (secrets are never printed) |
-| `plan [-a]` | Print what each task will do; `-a` includes disabled tasks |
-| `run` | Run all enabled tasks. `-t a,b` only these tasks, `-n` dry run, `-p` only re-upload pending archives, `--fail-fast` stop at the first failure, `-v` debug log |
+| `init` | Write the commented example configuration (mode 0600) to the `-c` path; never overwrites without `--force` |
+| `validate [-r]` | Check the configuration and print warnings; `-r, --remote` also logs in to every upload target |
+| `plan [-a] [-f json] [task...]` | Print what each task will do, with resolved paths; `-a` includes disabled tasks. Secrets are never printed |
+| `run [task...]` | Run all enabled tasks, or only the named ones. `-n` dry run, `-p` only re-upload pending archives, `--fail-fast` stop at the first failure, `-v` debug log. Flags may follow the task names |
+| `status [-f json] [--max-age 26h] [task...]` | Last result, last success and pending archives of every task; exit code 1 when something needs attention |
+| `decrypt [-o out] [-i key.txt] <file>` | Decrypt an `.enc` (OpenSSL) or `.age` archive; the password comes from `--password-file`, `--task <name>` (the config file) or a prompt |
+| `service install\|uninstall\|status` | Daily run via systemd timer or OpenWrt cron, plus the web UI at boot (webui flavour); `--at 03:30`, `--print` |
+| `upgrade [--check]` | Replace this binary with the latest release after verifying it against `checksums.txt` |
 | `serve [-l host:port]` | Start the web UI (webui flavour) |
 | `hash-password` | Generate `webui.password_hash` (webui flavour) |
 | `version` | Print the version; the webui flavour adds `(webui)` |
 
-Global flag: `-c, --config <path>` (default `./config.toml`). The exit code is 0 when every task succeeded and 1 otherwise.
+`show` from 0.1.0 still works, with the same output, but prints a deprecation warning and will be removed in a later release: use `plan -a` (or `plan -a -f json`, the same JSON).
+
+Global flag: `-c, --config <path>` (default `./config.toml`). `backupload help <command>` or `<command> -h` shows every flag. Exit codes: 0 success, 1 failure (for `run`: some task failed), 2 invalid command line.
 
 ## Documentation
 

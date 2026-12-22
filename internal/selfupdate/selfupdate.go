@@ -1,11 +1,11 @@
 // Package selfupdate upgrades the running backupload binary to a release
 // published on GitHub.
 //
-// Only `backupload serve` (the webui build) imports it, so the CLI-only build
-// does not contain it. An upgrade downloads the release package for this
-// platform, checks it against the release's checksums.txt, runs the new
-// binary once (`version`) and only then renames it over the old one. Any
-// failure leaves the installed binary untouched.
+// The web UI's upgrade banner and `backupload upgrade` use it. An upgrade
+// downloads the release package for this platform, checks it against the
+// release's checksums.txt, runs the new binary once (`version`) and only then
+// renames it over the old one. Any failure leaves the installed binary
+// untouched.
 package selfupdate
 
 import (

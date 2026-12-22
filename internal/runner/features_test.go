@@ -840,3 +840,64 @@ func TestStateFileHasVersion(t *testing.T) {
 		t.Fatalf("state = %s", data)
 	}
 }
+
+// ---------- state written before config-relative paths ----------
+
+// Earlier versions recorded archive paths as configured, so a relative
+// output_dir left them relative to the working directory of that run.
+// Without making them absolute, retention can no longer find old archives
+// (they would stay forever) and pending files appear twice.
+func TestRun_MakesRelativeStatePathsAbsolute(t *testing.T) {
+	t.Parallel()
+	env := newTestEnv(t)
+	for _, dir := range []string{env.outDir, filepath.Join(env.workDir, "pending", "docs")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := filepath.Join(env.outDir, "docs_old.tar.gz")
+	if err := os.WriteFile(old, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	relOld, _ := filepath.Rel(env.work, old)
+	pending := filepath.Join(env.workDir, "pending", "docs", "docs_pending.tar.gz")
+	if err := os.WriteFile(pending, []byte("pending"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	relPending, _ := filepath.Rel(env.work, pending)
+	if err := NewStateStore(filepath.Join(env.workDir, "state.json")).Save(State{Version: 2, Tasks: map[string]TaskState{
+		"docs": {RetainedArchives: []string{relOld}, LastArchivePath: relOld, PendingArchives: []string{relPending}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Config{
+		Dir:     env.work, // the config file's directory; the test's working directory is elsewhere
+		Global:  env.global("latest:1", false),
+		Storage: map[string]config.Storage{},
+		Tasks:   []config.Task{{Name: "docs", Sources: []string{env.writeSource("a", "a")}}},
+	}
+	if err := NewEngine(io.Discard, "error").Run(context.Background(), cfg, RunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("retention must find and delete the archive recorded with a relative path: %v", err)
+	}
+	state := env.state()
+	if state.Version != currentStateVersion {
+		t.Fatalf("state version %d", state.Version)
+	}
+	ts := state.Tasks["docs"]
+	for _, p := range append(append([]string{ts.LastArchivePath}, ts.RetainedArchives...), ts.PendingArchives...) {
+		if !filepath.IsAbs(p) {
+			t.Fatalf("relative path left in the state: %q (%+v)", p, ts)
+		}
+	}
+	seen := map[string]bool{}
+	for _, p := range ts.PendingArchives {
+		if seen[filepath.Base(p)] {
+			t.Fatalf("pending archive listed twice: %v", ts.PendingArchives)
+		}
+		seen[filepath.Base(p)] = true
+	}
+}

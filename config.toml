@@ -22,10 +22,13 @@
 # 日志输出路径，默认为空，表示输出到控制台
 # log_file = "/var/log/backupload.log"
 
-# 工作目录，默认为当前文件夹
+# 本文件中的相对路径（work_dir、state_file、log_file、output_dir、sources、*_file 等）
+# 都相对于本配置文件所在的目录，与从哪个目录启动 backupload 无关；`backupload plan` 会显示解析后的路径
+
+# 工作目录（状态文件、待传归档、临时文件、运行锁），默认为本配置文件旁边的 data 目录
 # work_dir = "./data"
 
-# 状态文件，用于记录哈希、上传记录等， 默认为当前文件夹下的 state.json
+# 状态文件，用于记录哈希、上传记录等，默认为 work_dir 下的 state.json
 # state_file = "{work_dir}/state.json"
 
 # ---- 网络超时与重试（全局默认值；可在 [storage.<name>] 中逐个覆盖）----
@@ -52,7 +55,7 @@
 # 是否保留本地归档文件，默认为 none
 keep_archive_mode = "latest" # all / latest / latest:N / none
 
-# 本地归档输出目录
+# 本地归档输出目录（相对于本配置文件所在目录）
 output_dir = "./output"
 
 # 若生成结果未变化，是否默认跳过上传，默认为 false
@@ -106,7 +109,8 @@ follow_symlinks = false
 
 # openssl 加密时仅使用 password 字段
 # 加密参数为 “-aes-256-cbc -salt -pbkdf2 -iter 200000 -md sha256 -pass pass:password”
-# 解密：openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in x.tar.gz.enc -out x.tar.gz
+# 解密：backupload decrypt x.tar.gz.enc（age 和 openssl 通用）；
+#   或者 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in x.tar.gz.enc -out x.tar.gz
 # password = "change-me-at-least-32-chars"
 
 # 密码不想明文写在配置里时（所有 password / access_key / secret_key 字段通用）：

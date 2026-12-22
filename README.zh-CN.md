@@ -69,7 +69,7 @@
 
 ## 快速开始
 
-1. 写一个 `config.toml`。压缩包里的 [`config.toml`](config.toml) 带全部选项的中文注释；最小配置如下：
+1. 写一个 `config.toml`：`backupload init` 会写出带全部选项中文注释的示例配置（即 [`config.toml`](config.toml)）。最小配置如下：
 
    ```toml
    [storage.nas]
@@ -88,20 +88,25 @@
    remote_path = "/backup/documents/"
    ```
 
+   配置里的相对路径（`work_dir` 默认为 `./data`）都相对于配置文件所在目录（[详情](docs/configuration.zh-CN.md#相对路径)，包括从 0.1 升级时的情况）。
+
 2. 检查配置，再试跑一次（只在本地生成归档，不上传）：
 
    ```bash
-   backupload validate          # 拼错的配置项（如 stall_timout）会给出警告
+   backupload validate --remote # 拼错的配置项（如 stall_timout）会给出警告，再逐个登录上传目标
    backupload plan              # 每个目标实际的路径、超时和重试次数
    backupload run --dry-run     # 归档写到 work_dir/dry-run/，不上传
    backupload run
    ```
 
-3. 加入定时任务，例如用 `crontab -e` 每天凌晨 3 点运行：
+3. 加入定时运行：在 systemd 和 OpenWrt 上，`service install` 会设置每天运行一次（默认 03:30）：
 
-   ```cron
-   0 3 * * * /usr/local/bin/backupload -c /etc/backupload/config.toml run
+   ```bash
+   sudo backupload -c /etc/backupload/config.toml service install --at 03:00
+   backupload -c /etc/backupload/config.toml status   # 各任务的上次结果；有需要处理的问题时退出码为 1
    ```
+
+   NAS 系统有自己的计划任务界面，用 `service install --print --init cron` 查看要填写的内容（见[安装指南](docs/install.zh-CN.md)）。
 
 ## Web 界面
 
@@ -110,6 +115,7 @@
 ```bash
 backupload hash-password     # 输出 bcrypt 哈希，填到 [webui] 的 password_hash
 backupload serve             # 然后打开 http://127.0.0.1:8080
+sudo backupload -c /etc/backupload/config.toml service install   # 或者开机自动启动（连同定时运行一起安装）
 ```
 
 ```toml
@@ -118,21 +124,27 @@ username = "admin"
 password_hash = "$2a$10$..."
 ```
 
-页面显示每个任务的上次结果和待补传归档，可以随时运行任务，并查看日志文件的最新内容。界面支持中文和英文，默认跟随浏览器语言，也可以在每个页面底部切换。它不修改 `config.toml`，也不负责定时：定时仍交给 cron，两者共用同一个运行锁。有新版本时页面顶部会出现横幅，可一键下载、按 `checksums.txt` 校验并重启到新版本。安全设置、反向代理、systemd 和在线升级的细节见 [Web 界面](docs/web-ui.zh-CN.md)。
+页面显示每个任务的上次结果和待补传归档，可以随时运行任务，并查看日志文件的最新内容。界面支持中文和英文，默认跟随浏览器语言，也可以在每个页面底部切换。它不修改 `config.toml`，也不负责定时：定时运行由 `service install` 或 cron 负责，两者共用同一个运行锁。有新版本时页面顶部会出现横幅，可一键下载、按 `checksums.txt` 校验并重启到新版本。安全设置、反向代理、systemd 和在线升级的细节见 [Web 界面](docs/web-ui.zh-CN.md)。
 
 ## 命令
 
 | 命令 | 说明 |
 |---|---|
-| `validate` | 校验配置并输出警告 |
-| `show [-f json]` | 打印解析后的配置（不会输出密码） |
-| `plan [-a]` | 打印每个任务的执行计划；`-a` 包含已禁用的任务 |
-| `run` | 运行所有已启用的任务。`-t a,b` 只运行指定任务，`-n` 干跑，`-p` 只补传待传归档，`--fail-fast` 遇到失败立即停止，`-v` 调试日志 |
+| `init` | 把带注释的示例配置写到 `-c` 指定的路径（权限 0600）；不加 `--force` 绝不覆盖已有文件 |
+| `validate [-r]` | 校验配置并输出警告；`-r, --remote` 还会逐个登录上传目标 |
+| `plan [-a] [-f json] [任务...]` | 打印每个任务的执行计划，包括解析后的路径；`-a` 包含已禁用的任务。不会输出密码 |
+| `run [任务...]` | 运行所有已启用的任务，或只运行指定的任务。`-n` 干跑，`-p` 只补传待传归档，`--fail-fast` 遇到失败立即停止，`-v` 调试日志。参数可以写在任务名后面 |
+| `status [-f json] [--max-age 26h] [任务...]` | 每个任务的上次结果、上次成功时间和待补传归档；有需要处理的问题时退出码为 1 |
+| `decrypt [-o 输出] [-i key.txt] <文件>` | 解密 `.enc`（OpenSSL）或 `.age` 归档；密码来自 `--password-file`、`--task <任务名>`（读配置文件）或交互输入 |
+| `service install\|uninstall\|status` | 通过 systemd 定时器或 OpenWrt 的 cron 每天运行，并开机启动 Web 界面（webui 版本）；`--at 03:30`、`--print` |
+| `upgrade [--check]` | 下载最新版本，按 `checksums.txt` 校验后替换当前程序 |
 | `serve [-l host:port]` | 启动 Web 界面（webui 版本） |
 | `hash-password` | 生成 `webui.password_hash`（webui 版本） |
 | `version` | 打印版本号；webui 版本带 `(webui)` 后缀 |
 
-全局参数：`-c, --config <路径>`（默认 `./config.toml`）。全部任务成功时退出码为 0，否则为 1。
+0.1.0 的 `show` 仍可使用，输出不变，但会提示已弃用，将在以后的版本中移除：请改用 `plan -a`（或 `plan -a -f json`，JSON 与之前相同）。
+
+全局参数：`-c, --config <路径>`（默认 `./config.toml`）。`backupload help <命令>` 或 `<命令> -h` 列出全部参数。退出码：0 成功，1 失败（`run`：有任务失败），2 命令行有误。
 
 ## 文档
 

@@ -29,13 +29,19 @@ The configuration is TOML, read from `config.toml` in the current directory unle
 
 Misspelled keys (such as `stall_timout`) are not silently ignored: `validate` and `run` report them as `unknown config key`.
 
+## Relative paths
+
+Relative paths (`work_dir`, `state_file`, `log_file`, `output_dir`, `sources`, the root of local/nfs/smb storages, `*_file`, `age_recipient = "file:..."`, `webui.tls_*_file`) are relative to the directory of the config file, not to the directory backupload was started in, so cron, systemd and the web UI always share one state file and run lock. `plan` shows the resolved paths.
+
+**Upgrading from 0.1**, which resolved them against the current directory: nothing changes until you switch. As long as files of earlier runs (the state file, the log file, output directories or sources) are only found relative to the directory backupload is started in, it keeps resolving relative paths there, exactly as before, and every command prints a "compatibility mode" warning with the absolute paths to set. To switch, set absolute paths in the config file, or move those files next to it; once the state file is next to the config file, compatibility mode ends. `service install` refuses to run while it is active, since a service starts in another directory. Compatibility mode will be removed in a later release. Archive paths that 0.1 recorded in the state file are made absolute on the first run.
+
 ## Options
 
 | Option | Description |
 |---|---|
 | `global.log_file` | Also write the run log to this file (empty: console only) |
 | `global.log_level` | `debug` / `info` / `warn` / `error`, default `info` |
-| `global.work_dir` | Working directory, default `./data`: state file, pending archives, temporary files, run lock |
+| `global.work_dir` | Working directory, default `./data` next to the config file: state file, pending archives, temporary files, run lock |
 | `global.state_file` | State file, default `{work_dir}/state.json` |
 | `global.upload_timeout` | Wall-clock limit for one upload attempt of one file, default `"0"` (none) |
 | `global.stall_timeout` | Abort and retry an upload that has sent nothing for this long, default `"10m"`, `"0"` disables |
@@ -91,7 +97,7 @@ password_file = "/run/secrets/nas"              # read from a file (trailing new
 password_file = "${CREDENTIALS_DIRECTORY}/nas"  # ${NAME} also works in paths (e.g. systemd LoadCredential)
 ```
 
-For S3 use `access_key_file` / `secret_key_file`. A value and its `_file` cannot both be set. Only a value that is exactly `${NAME}` is replaced, so a `$` inside an ordinary password is left alone. `show` prints `password_set`, never the password.
+For S3 use `access_key_file` / `secret_key_file`. A value and its `_file` cannot both be set. Only a value that is exactly `${NAME}` is replaced, so a `$` inside an ordinary password is left alone. `plan -f json` prints `password_set`, never the password. A relative `_file` path is relative to the config file.
 
 ## Timeouts and retries
 
@@ -154,7 +160,7 @@ Each full comparison records `last_full_check_at` in the state file; `--dry-run`
 
 ## Run lock, interrupts and local directories
 
-- `run` holds `work_dir/backupload.lock`. Starting another run while one is in progress (e.g. a long upload) fails immediately, naming the PID that holds the lock. The operating system releases the lock if the process dies.
+- `run` holds `work_dir/backupload.lock`. Starting another run while one is in progress (e.g. a long upload) fails within a moment, naming the PID that holds the lock. The operating system releases the lock if the process dies. `status` shows whether a run is in progress.
 - First Ctrl-C / SIGTERM: the current archive or upload is aborted, temporary files are removed and the state is saved; archives not yet uploaded stay pending for the next run. Press Ctrl-C again to force quit if a system call cannot be interrupted.
 - `run` creates `work_dir`, the state file's directory, every task's `output_dir` and pending directory, and an empty state file if none exists.
 - With `log_file` set, its directory and the file are created first; if that fails, a `WARN` is printed and logging continues on the console only.
@@ -163,8 +169,9 @@ Each full comparison records `last_full_check_at` in the state file; `--dry-run`
 
 - With `encrypt = true` but no key, `validate` warns and `run` logs a warning and continues without encryption.
 - Change detection hashes the content **after compression and before encryption**, so changing the key does not cause a new upload.
-- **age** (recommended): set `age_recipient` to a public key from `age-keygen`. Decrypt with `age -d -i key.txt -o x.tar.zst x.tar.zst.age`.
-- **openssl**: set `password` / `password_file`; the output is OpenSSL-compatible. Decrypt with `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in x.tar.gz.enc -out x.tar.gz`. This mode has no integrity check, so prefer age.
+- **age** (recommended): set `age_recipient` to a public key from `age-keygen`, or only `password`.
+- **openssl**: set `password` / `password_file`; the output is OpenSSL-compatible. This mode has no integrity check, so prefer age.
+- Decrypt with `backupload decrypt x.tar.gz.enc` (asks for the password; `--task <name>` takes it from the config file, `-i key.txt` is the age identity file, `-o -` writes to stdout). The result only appears once decryption succeeded, and never inside a work directory, whose pending archives the next run would upload. Without backupload: `age -d -i key.txt -o x.tar.zst x.tar.zst.age`, or `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in x.tar.gz.enc -out x.tar.gz`.
 - Encryption also hides the file names and directory structure inside the archive; the file list of an unencrypted zip / tar is plain text that anyone can read.
 - The archive's own name (e.g. `documents_20261216.tar.zst.age`) is not encrypted. To keep task names out of the remote storage, use a `filename_template` without `{task}` (e.g. `backup_{date}_{time}`) and give every task its own `remote_path` or `subdir`, so archives of different tasks never get the same name.
 
