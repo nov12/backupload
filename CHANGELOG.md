@@ -6,6 +6,8 @@ What changed in each release, and what to do when upgrading.
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-22
+
 ### Upgrade notes
 
 - **Relative paths in `config.toml` are now relative to the directory of the config file**, so cron, `service install` and the web UI always use the same state file and run lock. Existing installations keep working unchanged: while files of earlier runs (state file, log file, output directories, sources) are only found relative to the directory backupload is started in, it keeps resolving relative paths there (compatibility mode), and every command prints a warning with the absolute paths to set. Switch by setting absolute paths, or by moving those files next to `config.toml`; `service install` refuses to run until then. Compatibility mode will be removed in a later release. Archive paths that 0.1.0 recorded in the state file are made absolute on the first run.
