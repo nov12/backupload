@@ -11,7 +11,7 @@ import (
 // version can be overridden at build time (release builds inject the git tag):
 //
 //	go build -ldflags "-X github.com/nov12/backupload/internal/cli.version=1.2.3"
-var version = "0.1.0"
+var version = "0.2.0"
 
 // ExampleConfig is the commented example configuration written by `init`.
 // main sets it from the config.toml shipped in every release.
