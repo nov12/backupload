@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nov12/backupload/internal/config"
 	"github.com/nov12/backupload/internal/service"
 )
 
@@ -54,18 +55,22 @@ func invokedExecutable() (string, error) {
 	return executable, nil
 }
 
-const defaultRunTime = "03:30"
+const (
+	defaultRunTime      = "03:30"
+	defaultSyncInterval = "5m"
+)
 
 func serviceCommand() *command {
 	return &command{
 		name:    "service",
-		summary: "Install, remove or inspect the scheduled run and the web UI service",
+		summary: "Install, remove or inspect the scheduled runs and the web UI service",
 		sub:     []*command{serviceInstallCommand(), serviceUninstallCommand(), serviceStatusCommand()},
 	}
 }
 
 type serviceInstallOptions struct {
 	at         string
+	syncEvery  string
 	noSchedule bool
 	noWebUI    bool
 	user       string
@@ -78,12 +83,15 @@ type serviceInstallOptions struct {
 func serviceInstallCommand() *command {
 	return &command{
 		name:    "install",
-		summary: "Schedule a daily run, and start the web UI at boot (backupload-webui with [webui] set up)",
+		summary: "Schedule a daily run and frequent syncs, and start the web UI at boot (backupload-webui with [webui] set up)",
 		config:  true,
 		details: `Uses systemd (a timer and services in /etc/systemd/system) or, on OpenWrt,
 cron (/etc/crontabs) and procd (/etc/init.d/backupload). Run it again to
 change the times or what is installed: components left out (--no-schedule,
 --no-webui, or a [webui] section that is no longer complete) are removed.
+When a task has mode = "sync", 'run --mode sync' is scheduled as well, every
+5 minutes unless --sync-every says otherwise; run service install again after
+adding the first such task or removing the last one.
 uninstall removes everything it installed. Files it did not write are only
 replaced with --force; configuration, state and the binary are never touched.
 
@@ -97,11 +105,13 @@ interface manages scheduled tasks, use --print and enter the commands there.
 Examples:
   sudo backupload -c /etc/backupload/config.toml service install
   sudo backupload -c /etc/backupload/config.toml service install --at 01:00,13:00
+  sudo backupload -c /etc/backupload/config.toml service install --sync-every 1m
   backupload -c /volume1/backupload/config.toml service install --print --init cron`,
 		setup: func(app *App, fs *flagSet, opts *globalOptions) func([]string) error {
 			var o serviceInstallOptions
 			fs.stringVar(&o.at, "", "at", "<HH:MM,...>", defaultRunTime, "Daily run times (default "+defaultRunTime+")")
-			fs.boolVar(&o.noSchedule, "", "no-schedule", false, "Do not schedule runs")
+			fs.stringVar(&o.syncEvery, "", "sync-every", "<duration>", "", "How often to run tasks with mode = \"sync\", e.g. 1m or 1h; 0: only with the daily run (default "+defaultSyncInterval+")")
+			fs.boolVar(&o.noSchedule, "", "no-schedule", false, "Do not schedule runs or syncs")
 			fs.boolVar(&o.noWebUI, "", "no-webui", false, "Do not install the web UI service")
 			fs.stringVar(&o.user, "", "user", "<name>", "", "Run as this user instead of root; it must be able to read the sources")
 			fs.stringVar(&o.tz, "", "tz", "<zone>", "", "Time zone, e.g. Asia/Shanghai (default: the system's; on OpenWrt its zone name)")
@@ -146,6 +156,21 @@ func (app *App) runServiceInstall(configPath string, o serviceInstallOptions) er
 			return &usageError{command: "service install", err: fmt.Errorf("--at: %w", err)}
 		}
 	}
+	if o.syncEvery != "" {
+		if o.noSchedule {
+			return usageErrorf("service install", "use either --sync-every or --no-schedule, not both")
+		}
+		if spec.SyncEvery, err = service.ParseInterval(o.syncEvery); err != nil {
+			return &usageError{command: "service install", err: fmt.Errorf("--sync-every: %w", err)}
+		}
+		if spec.SyncEvery > 0 && !config.HasSyncTasks(loaded) {
+			return fmt.Errorf("--sync-every: no enabled task in %s has mode = \"sync\"", loaded.Path)
+		}
+	} else if !o.noSchedule && config.HasSyncTasks(loaded) {
+		if spec.SyncEvery, err = service.ParseInterval(defaultSyncInterval); err != nil {
+			return err
+		}
+	}
 	if spec.User != "" && !service.ValidUser(spec.User) {
 		return usageErrorf("service install", "--user %q is not a user name", spec.User)
 	}
@@ -160,7 +185,7 @@ func (app *App) runServiceInstall(configPath string, o serviceInstallOptions) er
 			fmt.Fprintf(app.stderr, "WARNING: not installing the web UI service (one installed before is removed): %v. Fix [webui] and run service install again, or pass --no-webui.\n", problem)
 		}
 	}
-	if len(spec.Times) == 0 && !spec.WebUI {
+	if o.noSchedule && !spec.WebUI {
 		return errors.New("nothing to install: no schedule (--no-schedule) and no web UI service")
 	}
 
@@ -199,6 +224,9 @@ func (app *App) runServiceInstall(configPath string, o serviceInstallOptions) er
 			zone = "system time zone"
 		}
 		fmt.Fprintf(app.stdout, "Scheduled: %s -c %s run, daily at %s (%s)\n", binary, loaded.Path, strings.Join(spec.Times, ", "), zone)
+	}
+	if spec.SyncEvery > 0 {
+		fmt.Fprintf(app.stdout, "Sync: %s -c %s run --mode sync, every %s\n", binary, loaded.Path, service.FormatInterval(spec.SyncEvery))
 	}
 	if spec.WebUI {
 		fmt.Fprintf(app.stdout, "Web UI: %s -c %s serve, started at boot, listening on %s\n", binary, loaded.Path, loaded.WebUI.Listen)
@@ -281,7 +309,7 @@ func (app *App) runServiceUninstall(managerName string) error {
 func serviceStatusCommand() *command {
 	return &command{
 		name:    "status",
-		summary: "Show whether the scheduled run and the web UI service are installed and running",
+		summary: "Show whether the scheduled runs and the web UI service are installed and running",
 		details: `Exit code 1 when nothing is installed, or an installed service is disabled or
 not running. For the result of the backups themselves, see: backupload status`,
 		setup: func(app *App, fs *flagSet, _ *globalOptions) func([]string) error {

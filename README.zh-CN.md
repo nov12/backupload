@@ -32,6 +32,7 @@
 ## 功能
 
 - **每个任务一条流水线**：收集文件 → 打包（`tar.zst` / `tar.gz` / `zip`）→ 加密（age 或 OpenSSL AES-256）→ 上传到 WebDAV、FTP/FTPS、S3 或本机 / NFS / SMB 目录。全程流式处理，内存占用与文件大小无关。
+- **也可以逐个文件同步**：`mode = "sync"` 的任务只上传新增或修改的文件，保留目录结构，可以逐个加密，每几分钟运行一次也不影响其他任务。
 - **没变化就不传**：先比对文件清单，再比对归档内容；并定期（默认 7 天）做一次完整比对，补上快速判断的盲区。
 - **适合大文件和不稳定的网络**：默认不限上传总时长，用停滞检测识别卡死的连接并退避重试。传失败的归档留在队列里，下次运行自动补传，只补给没传成功的目标。
 - **放心交给 cron**：运行锁防止重叠执行；Ctrl-C 时保存状态再退出；单个任务失败不影响其他任务。
@@ -106,6 +107,8 @@
    backupload -c /etc/backupload/config.toml status   # 各任务的上次结果；有需要处理的问题时退出码为 1
    ```
 
+   配置里有 `mode = "sync"` 的任务时，还会每 5 分钟同步一次，见[同步任务](docs/configuration.zh-CN.md#同步任务)。
+
    NAS 系统有自己的计划任务界面，用 `service install --print --init cron` 查看要填写的内容（见[安装指南](docs/install.zh-CN.md)）。
 
 ## Web 界面
@@ -133,10 +136,10 @@ password_hash = "$2a$10$..."
 | `init` | 把带注释的示例配置写到 `-c` 指定的路径（权限 0600）；不加 `--force` 绝不覆盖已有文件 |
 | `validate [-r]` | 校验配置并输出警告；`-r, --remote` 还会逐个登录上传目标 |
 | `plan [-a] [-f json] [任务...]` | 打印每个任务的执行计划，包括解析后的路径；`-a` 包含已禁用的任务。不会输出密码 |
-| `run [任务...]` | 运行所有已启用的任务，或只运行指定的任务。`-n` 干跑，`-p` 只补传待传归档，`--fail-fast` 遇到失败立即停止，`-v` 调试日志。参数可以写在任务名后面 |
-| `status [-f json] [--max-age 26h] [任务...]` | 每个任务的上次结果、上次成功时间和待补传归档；有需要处理的问题时退出码为 1 |
-| `decrypt [-o 输出] [-i key.txt] <文件>` | 解密 `.enc`（OpenSSL）或 `.age` 归档；密码来自 `--password-file`、`--task <任务名>`（读配置文件）或交互输入 |
-| `service install\|uninstall\|status` | 通过 systemd 定时器或 OpenWrt 的 cron 每天运行，并开机启动 Web 界面（webui 版本）；`--at 03:30`、`--print` |
+| `run [任务...]` | 运行所有已启用的任务，或只运行指定的任务。`-n` 干跑，`-p` 只补传待传归档，`--mode sync` 只运行同步任务，`--fail-fast` 遇到失败立即停止，`-v` 调试日志。参数可以写在任务名后面 |
+| `status [-f json] [--max-age 26h] [任务...]` | 每个任务的上次结果、上次成功时间和待补传的归档或文件；有需要处理的问题时退出码为 1 |
+| `decrypt [-o 输出] [-i key.txt] <文件>` | 解密 `.enc`（OpenSSL）或 `.age` 格式的归档或同步文件；密码来自 `--password-file`、`--task <任务名>`（读配置文件）或交互输入 |
+| `service install\|uninstall\|status` | 通过 systemd 定时器或 OpenWrt 的 cron 每天运行，每 5 分钟运行一次同步任务，并开机启动 Web 界面（webui 版本）；`--at 03:30`、`--sync-every 5m`、`--print` |
 | `upgrade [--check]` | 下载最新版本，按 `checksums.txt` 校验后替换当前程序 |
 | `serve [-l host:port]` | 启动 Web 界面（webui 版本） |
 | `hash-password` | 生成 `webui.password_hash`（webui 版本） |
@@ -149,7 +152,7 @@ password_hash = "$2a$10$..."
 ## 文档
 
 - [安装指南](docs/install.zh-CN.md)：路由器、NAS、服务器和树莓派的分步说明
-- [配置说明](docs/configuration.zh-CN.md)：全部配置项、文件名模板、密码与密钥、超时、保留策略、未变化判断、加密
+- [配置说明](docs/configuration.zh-CN.md)：全部配置项、同步任务、文件名模板、密码与密钥、超时、保留策略、未变化判断、加密
 - [Web 界面](docs/web-ui.zh-CN.md)：启用、安全、反向代理、systemd、在线升级
 - [开发说明](docs/development.zh-CN.md)：构建、目录结构、发布流程
 - [更新日志](CHANGELOG.zh-CN.md)：每个版本的变化

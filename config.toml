@@ -264,6 +264,11 @@ name = "documents"
 # # 是否启用，默认为 true
 # enabled = true
 
+# # 任务方式，默认为 archive
+# #   archive：把所有源文件打包成一个归档再上传
+# #   sync：逐个上传新增或修改的文件，见下面第五个任务示例
+# mode = "archive"
+
 # 备份源，可为多个文件或目录
 sources = [
   "/home/user/Documents",
@@ -379,3 +384,29 @@ subdir = "{hostname}/{time}/"
 # [[tasks.targets]]
 # storage = "cloud"
 # remote_path = "backup/private/"
+
+
+# -----------------------------------------
+# 第五个任务示例：逐文件同步，不打包
+# -----------------------------------------
+# 每次运行只上传新增或内容有变化的文件，保留目录结构：
+#   /mnt/data/photos/2026/a.jpg → /backup/photos/2026/a.jpg（加密时为 a.jpg.age）
+# 单向上传：在本地删除的文件，远端副本仍然保留。
+# `service install` 会每 5 分钟运行一次同步任务（--sync-every 可修改），也可以手动执行 `backupload run --mode sync`。
+# 压缩、文件名模板、本地保留等归档相关设置对它不起作用；
+# remote_path / subdir 里不能用 {date}、{time}、{rand}，否则每次都会全部重传。
+
+# [[tasks]]
+# name = "photos-sync"
+# mode = "sync"
+# sources = ["/mnt/data/photos"]
+#
+# # 每个文件单独加密，可以单独下载、单独解密。age 必须使用公钥（用密码加密每个文件都很慢）；
+# # 没有配置密钥时拒绝运行，不会改为明文上传。文件名和目录名不加密
+# encrypt = true
+# encryption_method = "age"
+# age_recipient = "age1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+#
+# [[tasks.targets]]
+# storage = "nas"
+# remote_path = "/backup/"

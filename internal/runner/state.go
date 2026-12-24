@@ -108,16 +108,20 @@ func (store *StateStore) Save(state State) error {
 		state.Tasks = map[string]TaskState{}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(store.path), 0o755); err != nil {
-		return err
-	}
-
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(store.path, data)
+}
 
-	tmp := store.path + ".tmp"
+// writeFileAtomic replaces path (mode 0600) through a synced temporary file,
+// creating its directory if needed.
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
 	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -133,5 +137,5 @@ func (store *StateStore) Save(state State) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, store.path)
+	return os.Rename(tmp, path)
 }

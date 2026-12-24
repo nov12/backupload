@@ -62,7 +62,8 @@ Every visible text of the web UI lives in `internal/webui/locales/en.json` and `
     ├── cli/                # commands, flags and help; serve.go is webui-only, serve_stub.go for other builds
     ├── config/             # TOML parsing, defaults, secrets, validation, templates; paths.go resolves relative paths
     ├── runner/             # pipeline: collect → archive → hash → encrypt → upload → retention; run lock, state file,
-    │                       # target checks (validate --remote) and decryption
+    │                       # target checks (validate --remote) and decryption; sync.go uploads file by file for
+    │                       # mode = "sync", syncindex.go remembers what has been uploaded
     ├── selfupdate/         # download, verify and replace the binary from GitHub Releases (serve and upgrade)
     ├── service/            # service install: systemd units, OpenWrt cron + procd, printed crontab lines
     ├── status/             # task status from state file, pending dirs and run lock (status command and web UI)
@@ -70,7 +71,7 @@ Every visible text of the web UI lives in `internal/webui/locales/en.json` and `
                             # and the translations in locales/en.json and locales/zh-CN.json
 ```
 
-Tasks run one after another to avoid CPU and bandwidth spikes. Every upload protocol implements the same `Uploader` interface (`EnsureDir` / `Stat` / `Upload`), so adding one means implementing it.
+The tasks of a run go one after another to avoid CPU and bandwidth spikes. Archive tasks share the run lock, the state file and `tmp/` of `work_dir`; every sync task has its own in `work_dir/sync/<task>/`, so a frequent sync and a long archive run can overlap. Keep it that way: a sync must never touch the shared files. Every upload protocol implements the same `Uploader` interface (`EnsureDir` / `Stat` / `Upload`), so adding one means implementing it.
 
 ## Releasing
 

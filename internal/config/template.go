@@ -64,14 +64,7 @@ func ArtifactBaseExtension(task ResolvedTask) string {
 // ArtifactExtension returns the final artifact extension from compression and
 // encryption settings, e.g. "tar.gz", "tar.gz.age", "raw.enc".
 func ArtifactExtension(task ResolvedTask) string {
-	base := ArtifactBaseExtension(task)
-	if !task.Encrypt {
-		return base
-	}
-	if task.EncryptionMethod == "openssl" {
-		return base + ".enc"
-	}
-	return base + ".age"
+	return ArtifactBaseExtension(task) + EncryptedSuffix(task)
 }
 
 // renderDateTemplate renders date placeholders like {y}{m}{d}.

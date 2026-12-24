@@ -114,3 +114,36 @@ func TestCollect(t *testing.T) {
 		t.Fatalf("pending archive must be reported: %+v", report.Tasks[0])
 	}
 }
+
+func TestSyncTasks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	task := config.ResolvedTask{Name: "photos", Mode: config.ModeSync, Enabled: true, SyncDir: dir}
+
+	// The state file of archive tasks says nothing about a sync task.
+	if got := TaskOf(task, runner.TaskState{LastResult: runner.ResultSuccess}); got.Result != ResultNever || got.Sync == nil {
+		t.Fatalf("never synced: %+v", got)
+	}
+	state := `{"last_result":"success","last_run_at":"2026-12-17T10:00:00Z","files":7,"pending_files":1}`
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := TaskOf(task, runner.TaskState{})
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	if got.Result != runner.ResultSuccess || got.Waiting() != 1 || got.Sync.Files != 7 {
+		t.Fatalf("synced: %+v", got)
+	}
+	if problems := Check(got, now, 0, false); len(problems) != 0 {
+		t.Fatalf("a file that changed while it was read is no problem: %v", problems)
+	}
+	if problems := Check(got, now, time.Hour, false); len(problems) != 1 {
+		t.Fatalf("but the last success gets old if it never rests: %v", problems)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if problems := Check(TaskOf(task, runner.TaskState{}), now, 0, false); len(problems) != 2 || !strings.Contains(strings.Join(problems, "\n"), "cannot read the sync state") {
+		t.Fatalf("damaged state: %v", problems)
+	}
+}

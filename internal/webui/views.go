@@ -66,16 +66,19 @@ const (
 )
 
 // displayResult picks what the status badge of a task shows.
-func displayResult(ts runner.TaskState, running bool) string {
-	if running {
+// running is about runs started here; a sync started elsewhere is known too,
+// from the lock of the task.
+func displayResult(info status.Task, running bool) string {
+	if running || (info.Sync != nil && info.Sync.Running) {
 		return resultRunning
 	}
-	return status.ResultOf(ts)
+	return info.Result
 }
 
 type taskRow struct {
 	Name        string
 	Enabled     bool
+	Sync        bool
 	Result      string
 	LastError   string
 	LastAttempt time.Time
@@ -100,8 +103,8 @@ func (s *Server) overview() overviewData {
 		running := data.Current != nil && data.Current.covers(task.Name, task.Enabled)
 		info := status.TaskOf(task, ts)
 		row := taskRow{
-			Name: task.Name, Enabled: task.Enabled, Result: displayResult(ts, running), LastError: info.LastError,
-			LastAttempt: info.LastAttempt, LastSuccess: info.LastSuccess, Pending: len(info.Pending), Targets: info.Targets,
+			Name: task.Name, Enabled: task.Enabled, Sync: info.Sync != nil, Result: displayResult(info, running), LastError: info.LastError,
+			LastAttempt: info.LastAttempt, LastSuccess: info.LastSuccess, Pending: info.Waiting(), Targets: info.Targets,
 		}
 		if task.Enabled {
 			data.Enabled++
@@ -130,6 +133,8 @@ type taskDetailData struct {
 	Task     config.ResolvedTask
 	State    runner.TaskState
 	Result   string
+	Sync     *status.Sync // nil for archive tasks
+	Waiting  int          // archives, or files of a sync task
 	Pending  []archiveFile
 	Retained []archiveFile
 	Running  bool
@@ -149,7 +154,12 @@ func (s *Server) taskDetail(name string) (taskDetailData, bool) {
 	data.State = data.snapshot.State.Tasks[name]
 	current := s.jobs.current()
 	data.Running = current != nil && current.covers(name, task.Enabled)
-	data.Result = displayResult(data.State, data.Running)
+	info := status.TaskOf(task, data.State)
+	data.Result, data.Waiting, data.Sync = displayResult(info, data.Running), info.Waiting(), info.Sync
+	if data.Sync != nil {
+		data.State = runner.TaskState{LastResult: info.Result, LastError: info.LastError, LastAttemptAt: info.LastAttempt, LastRunAt: info.LastSuccess}
+		return data, true
+	}
 
 	targetNames := map[string]string{}
 	for _, target := range task.Targets {

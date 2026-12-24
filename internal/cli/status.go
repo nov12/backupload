@@ -16,11 +16,12 @@ func statusCommand() *command {
 		name:    "status",
 		args:    "[task...]",
 		maxArgs: -1,
-		summary: "Show the last result of every task and the archives waiting for upload",
+		summary: "Show the last result of every task and what is waiting for upload",
 		config:  true,
 		details: `Exit code 1 when an enabled task needs attention: its last run failed or was
 interrupted, it never succeeded, archives wait for upload, or (with
---max-age) its last success is older than that. Use it from monitoring, e.g.
+--max-age) its last success is older than that. For sync tasks, PENDING
+counts files instead of archives. Use it from monitoring, e.g.
   backupload status --max-age 26h || notify-send "backup needs attention"`,
 		setup: func(app *App, fs *flagSet, opts *globalOptions) func([]string) error {
 			format := "text"
@@ -79,6 +80,11 @@ func writeStatusText(w io.Writer, report status.Report, now time.Time) error {
 	default:
 		fmt.Fprintln(w, "Run:        none in progress")
 	}
+	for _, task := range report.Tasks {
+		if task.Sync != nil && task.Sync.Running {
+			fmt.Fprintf(w, "Sync:       %s in progress (%s)\n", task.Name, task.Sync.RunHolder)
+		}
+	}
 	if report.StateErr != "" {
 		fmt.Fprintf(w, "\nCannot read the state file: %s\n", report.StateErr)
 	}
@@ -87,11 +93,20 @@ func writeStatusText(w io.Writer, report status.Report, now time.Time) error {
 	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "TASK\tRESULT\tLAST RUN\tLAST SUCCESS\tPENDING")
 	for _, task := range report.Tasks {
-		name := task.Name
-		if !task.Enabled {
-			name += " (disabled)"
+		var notes []string
+		waiting := fmt.Sprint(task.Waiting())
+		if task.Sync != nil {
+			notes = append(notes, "sync")
+			waiting = fmt.Sprintf("%d of %d files", task.Sync.PendingFiles, task.Sync.Files)
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%d\n", name, task.Result, when(task.LastAttempt, now), when(task.LastSuccess, now), len(task.Pending))
+		if !task.Enabled {
+			notes = append(notes, "disabled")
+		}
+		name := task.Name
+		if len(notes) > 0 {
+			name += " (" + strings.Join(notes, ", ") + ")"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", name, task.Result, when(task.LastAttempt, now), when(task.LastSuccess, now), waiting)
 	}
 	if err := table.Flush(); err != nil {
 		return err
@@ -102,7 +117,11 @@ func writeStatusText(w io.Writer, report status.Report, now time.Time) error {
 		for _, problem := range task.Problems {
 			problems = append(problems, task.Name+": "+problem)
 		}
-		if len(task.Pending) > 0 && task.Enabled && !report.Running {
+		running := report.Running
+		if task.Sync != nil {
+			running = task.Sync.Running
+		}
+		if task.Waiting() > 0 && len(task.Problems) > 0 && !running {
 			problems = append(problems, fmt.Sprintf("%s: retry the uploads with: backupload -c %s run --pending-only %s", task.Name, quote(report.ConfigPath), quote(task.Name)))
 		}
 	}

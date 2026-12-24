@@ -42,7 +42,7 @@
     <tbody>
     {{range .Rows}}
     <tr>
-      <td><a class="task-link" href="/tasks/{{pathEscape .Name}}">{{.Name}}</a>{{if not .Enabled}} <span class="badge badge-muted">{{t "common.disabled"}}</span>{{end}}</td>
+      <td><a class="task-link" href="/tasks/{{pathEscape .Name}}">{{.Name}}</a>{{if .Sync}} <span class="badge badge-muted">{{t "common.sync"}}</span>{{end}}{{if not .Enabled}} <span class="badge badge-muted">{{t "common.disabled"}}</span>{{end}}</td>
       <td><span class="badge badge-{{statusClass .Result}}"{{if .LastError}} title="{{.LastError}}"{{end}}>{{resultText .Result}}</span></td>
       <td class="hide-sm" title="{{fmtTime .LastAttempt}}">{{ago .LastAttempt}}</td>
       <td class="hide-sm" title="{{fmtTime .LastSuccess}}">{{ago .LastSuccess}}</td>

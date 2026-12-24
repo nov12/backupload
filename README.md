@@ -32,6 +32,7 @@
 ## Features
 
 - **One pipeline per task**: collect files → archive (`tar.zst`, `tar.gz`, `zip`) → encrypt (age or OpenSSL AES-256) → upload to WebDAV, FTP/FTPS, S3, or local / NFS / SMB paths. Everything streams, so memory use does not grow with file size.
+- **Or sync file by file**: tasks with `mode = "sync"` upload only new and changed files, keep the directory structure, can encrypt every file on its own, and can run every few minutes without getting in the way of other tasks.
 - **Only uploads what changed**: compares the file list first, then the archive content, with a periodic full check (every 7 days by default) to catch changes the quick check misses.
 - **Made for big files and flaky links**: no total upload timeout by default; stalled transfers are detected and retried with backoff. Failed uploads stay queued, are retried on the next run, and only go to the targets that missed them.
 - **Safe under cron**: a run lock prevents overlapping runs, Ctrl-C saves state, and one failing task does not stop the others.
@@ -106,6 +107,8 @@ Download an archive from [Releases](https://github.com/nov12/backupload/releases
    backupload -c /etc/backupload/config.toml status   # last results; exit code 1 when something needs attention
    ```
 
+   When a task has `mode = "sync"`, it also syncs every 5 minutes; see [sync tasks](docs/configuration.md#sync-tasks).
+
    On NAS systems with their own task scheduler, `service install --print --init cron` shows what to enter there ([install guide](docs/install.md)).
 
 ## Web UI
@@ -133,10 +136,10 @@ It shows every task's last result and the archives waiting for upload, runs task
 | `init` | Write the commented example configuration (mode 0600) to the `-c` path; never overwrites without `--force` |
 | `validate [-r]` | Check the configuration and print warnings; `-r, --remote` also logs in to every upload target |
 | `plan [-a] [-f json] [task...]` | Print what each task will do, with resolved paths; `-a` includes disabled tasks. Secrets are never printed |
-| `run [task...]` | Run all enabled tasks, or only the named ones. `-n` dry run, `-p` only re-upload pending archives, `--fail-fast` stop at the first failure, `-v` debug log. Flags may follow the task names |
-| `status [-f json] [--max-age 26h] [task...]` | Last result, last success and pending archives of every task; exit code 1 when something needs attention |
-| `decrypt [-o out] [-i key.txt] <file>` | Decrypt an `.enc` (OpenSSL) or `.age` archive; the password comes from `--password-file`, `--task <name>` (the config file) or a prompt |
-| `service install\|uninstall\|status` | Daily run via systemd timer or OpenWrt cron, plus the web UI at boot (webui flavour); `--at 03:30`, `--print` |
+| `run [task...]` | Run all enabled tasks, or only the named ones. `-n` dry run, `-p` only re-upload pending archives, `--mode sync` only sync tasks, `--fail-fast` stop at the first failure, `-v` debug log. Flags may follow the task names |
+| `status [-f json] [--max-age 26h] [task...]` | Last result, last success and pending archives or files of every task; exit code 1 when something needs attention |
+| `decrypt [-o out] [-i key.txt] <file>` | Decrypt an `.enc` (OpenSSL) or `.age` archive or synced file; the password comes from `--password-file`, `--task <name>` (the config file) or a prompt |
+| `service install\|uninstall\|status` | Daily run via systemd timer or OpenWrt cron, sync tasks every 5 minutes, plus the web UI at boot (webui flavour); `--at 03:30`, `--sync-every 5m`, `--print` |
 | `upgrade [--check]` | Replace this binary with the latest release after verifying it against `checksums.txt` |
 | `serve [-l host:port]` | Start the web UI (webui flavour) |
 | `hash-password` | Generate `webui.password_hash` (webui flavour) |
@@ -149,7 +152,7 @@ Global flag: `-c, --config <path>` (default `./config.toml`). `backupload help <
 ## Documentation
 
 - [Install guide](docs/install.md): routers, NAS, servers and Raspberry Pi, step by step
-- [Configuration](docs/configuration.md): every option, file name templates, secrets, timeouts, retention, change detection, encryption
+- [Configuration](docs/configuration.md): every option, sync tasks, file name templates, secrets, timeouts, retention, change detection, encryption
 - [Web UI](docs/web-ui.md): setup, security, reverse proxy, systemd, in-place upgrades
 - [Development](docs/development.md): building, project layout, release process
 - [Changelog](CHANGELOG.md): what changed in each release

@@ -12,6 +12,8 @@ const (
 	systemdRunUnit    = "backupload.service"
 	systemdTimerUnit  = "backupload.timer"
 	systemdWebUIUnit  = "backupload-webui.service"
+	systemdSyncUnit   = "backupload-sync.service"
+	systemdSyncTimer  = "backupload-sync.timer"
 	systemdDocsURL    = "https://github.com/nov12/backupload"
 	systemdUnitHeader = "# " + Marker + "\n"
 )
@@ -94,6 +96,34 @@ WantedBy=timers.target
 `})
 		enable = append(enable, systemdTimerUnit)
 	}
+	if spec.SyncEvery > 0 {
+		// Counted from the end of the last sync, so a long one is never
+		// followed by another right away. OnBootSec has passed when the timer
+		// is installed, which starts the first sync at once.
+		plan.Files = append(plan.Files,
+			File{Path: unitPath(systemdSyncUnit), Mode: 0o644, Content: systemdUnitHeader + `[Unit]
+Description=backupload sync
+Documentation=` + systemdDocsURL + `
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=` + systemdCommand(syncArgs(spec)) + "\n" + serviceExtras(spec)},
+			File{Path: unitPath(systemdSyncTimer), Mode: 0o644, Content: systemdUnitHeader + `[Unit]
+Description=Scheduled backupload sync
+Documentation=` + systemdDocsURL + `
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=` + FormatInterval(spec.SyncEvery) + `
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+`})
+		enable = append(enable, systemdSyncTimer)
+	}
 	if spec.WebUI {
 		plan.Files = append(plan.Files, File{Path: unitPath(systemdWebUIUnit), Mode: 0o644, Content: systemdUnitHeader + `[Unit]
 Description=backupload web UI
@@ -130,6 +160,9 @@ func (m *systemd) Install(spec Spec, force bool) ([]string, error) {
 	}
 	if !spec.WebUI {
 		stale = append(stale, systemdWebUIUnit)
+	}
+	if spec.SyncEvery == 0 {
+		stale = append(stale, systemdSyncTimer, systemdSyncUnit)
 	}
 	removed, err := m.remove(stale)
 	if err != nil {
@@ -170,7 +203,7 @@ func (s System) runCommands(commands [][]string) error {
 }
 
 func (m *systemd) Uninstall() ([]string, error) {
-	removed, err := m.remove([]string{systemdTimerUnit, systemdWebUIUnit, systemdRunUnit})
+	removed, err := m.remove([]string{systemdTimerUnit, systemdSyncTimer, systemdWebUIUnit, systemdRunUnit, systemdSyncUnit})
 	if len(removed) > 0 {
 		err = errors.Join(err, m.sys.run("systemctl", "daemon-reload"))
 	}
@@ -186,8 +219,8 @@ func (m *systemd) remove(units []string) ([]string, error) {
 		if _, managed, _ := m.sys.managed(path); !managed {
 			continue
 		}
-		// A run in progress (backupload.service) is left to finish.
-		if unit != systemdRunUnit {
+		// A run or sync in progress is left to finish.
+		if unit != systemdRunUnit && unit != systemdSyncUnit {
 			if err := m.sys.run("systemctl", "disable", "--now", unit); err != nil {
 				errs = append(errs, err)
 			}
@@ -223,7 +256,14 @@ func (m *systemd) Status() ([]Component, error) {
 		_, _, unit := m.sys.managed(unitPath(systemdWebUIUnit))
 		web.Command = unitValue(unit, "ExecStart")
 	}
-	return []Component{run, web}, nil
+	sync := m.unitComponent(ComponentSync, systemdSyncTimer)
+	if sync.Managed {
+		_, _, service := m.sys.managed(unitPath(systemdSyncUnit))
+		sync.Command = unitValue(service, "ExecStart")
+		_, _, timer := m.sys.managed(unitPath(systemdSyncTimer))
+		sync.Schedule = unitValue(timer, "OnUnitInactiveSec") + " after the last sync"
+	}
+	return []Component{run, web, sync}, nil
 }
 
 func (m *systemd) unitComponent(name, unit string) Component {

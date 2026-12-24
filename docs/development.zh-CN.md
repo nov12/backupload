@@ -62,7 +62,8 @@ Web 界面的所有可见文案都在 `internal/webui/locales/en.json` 和 `zh-C
     ├── cli/                # 命令、参数与帮助；serve.go 仅 webui 构建，serve_stub.go 为其余构建
     ├── config/             # TOML 解析、默认值、密钥读取、校验、模板；paths.go 解析相对路径
     ├── runner/             # 执行链：收集 → 打包 → 哈希 → 加密 → 上传 → 保留；运行锁、状态文件、
-    │                       # 上传目标检查（validate --remote）与解密
+    │                       # 上传目标检查（validate --remote）与解密；sync.go 为 mode = "sync" 逐个上传文件，
+    │                       # syncindex.go 记录哪些文件已经上传
     ├── selfupdate/         # 从 GitHub Releases 下载、校验并替换程序（serve 与 upgrade 使用）
     ├── service/            # service install：systemd 单元、OpenWrt 的 cron 与 procd、打印 crontab 行
     ├── status/             # 从状态文件、待传目录和运行锁汇总任务状态（status 命令与 Web 界面共用）
@@ -70,7 +71,7 @@ Web 界面的所有可见文案都在 `internal/webui/locales/en.json` 和 `zh-C
                             # 以及 locales/en.json、locales/zh-CN.json 两份翻译
 ```
 
-任务串行执行，避免同时打包上传带来的 CPU 和带宽尖峰。所有上传协议实现同一个 `Uploader` 接口（`EnsureDir` / `Stat` / `Upload`），新增协议只需实现它。
+同一次运行中的任务串行执行，避免同时打包上传带来的 CPU 和带宽尖峰。归档任务共用 `work_dir` 下的运行锁、状态文件和 `tmp/`；每个同步任务在 `work_dir/sync/<任务名>/` 里有自己的一套，因此频繁的同步可以和耗时很长的归档同时进行。请保持这一点：同步任务不能改动共用的文件。所有上传协议实现同一个 `Uploader` 接口（`EnsureDir` / `Stat` / `Upload`），新增协议只需实现它。
 
 ## 发布
 

@@ -13,10 +13,25 @@ import (
 // errLocked is returned by lockFile when another process holds the lock.
 var errLocked = errors.New("locked by another process")
 
+// lockedError is returned by acquireRunLock when another process holds the
+// lock; errors.Is(err, errLocked) recognises it.
+type lockedError struct {
+	path, holder string
+}
+
+func (e *lockedError) Error() string {
+	return fmt.Sprintf("another backupload run is already in progress (lock file %s, %s)", e.path, e.holder)
+}
+
+func (e *lockedError) Is(target error) bool { return target == errLocked }
+
 // runLock is an exclusive lock on work_dir held for the whole run, so that
 // overlapping runs (e.g. cron firing while a long upload is still going) can
 // never touch the same pending_dir and state file. The operating system
 // releases it automatically if the process dies, so it cannot go stale.
+//
+// It covers the archive tasks. Every sync task has a lock of its own in its
+// sync directory (config.SyncDirFor), next to its own state.
 type runLock struct {
 	file *os.File
 }
@@ -50,7 +65,7 @@ func acquireRunLock(workDir string) (*runLock, error) {
 		holder := readLockHolder(file)
 		_ = file.Close()
 		if errors.Is(err, errLocked) {
-			return nil, fmt.Errorf("another backupload run is already in progress (lock file %s, %s)", path, holder)
+			return nil, &lockedError{path: path, holder: holder}
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
@@ -82,7 +97,8 @@ func readLockHolder(file *os.File) string {
 }
 
 // RunInProgress reports whether a run (`backupload run`, or one started from
-// the web UI) holds the run lock of workDir, and who holds it. It never
+// the web UI) holds the run lock of workDir (or of a sync task, given its
+// sync directory), and who holds it. It never
 // creates the lock file or work_dir, and only needs read access, so users
 // other than the one running the backups can ask too.
 func RunInProgress(workDir string) (running bool, holder string, err error) {

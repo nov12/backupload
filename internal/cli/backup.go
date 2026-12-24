@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -250,28 +252,41 @@ func runCommand() *command {
 		name:    "run",
 		args:    "[task...]",
 		maxArgs: -1,
-		summary: "Run backup tasks: every enabled task, or only the named ones",
+		summary: "Run tasks: every enabled one, or only the named ones",
 		config:  true,
 		details: `Examples:
   backupload run                   run every enabled task
   backupload run docs photos -n    dry run of two tasks
+  backupload run --mode sync       only tasks with mode = "sync"
   backupload run --pending-only    only retry uploads that failed before
+
+Archive tasks run first, then sync tasks. A sync task never waits for archive
+tasks of another run; if the task itself is still being synced by one, it is
+skipped, so it can be scheduled every few minutes.
 
 Exit code 0 when every task succeeded, 1 otherwise.`,
 		setup: func(app *App, fs *flagSet, opts *globalOptions) func([]string) error {
 			var tasks []string
 			var o runner.RunOptions
 			var keepGoing, failFast, verbose bool
-			fs.boolVar(&o.DryRun, "n", "dry-run", false, "Build archives into work_dir/dry-run; no upload, no state change")
-			fs.boolVar(&o.PendingOnly, "p", "pending-only", false, "Only upload archives waiting in pending_dir; build nothing")
+			fs.boolVar(&o.DryRun, "n", "dry-run", false, "Upload nothing and keep the state: build archives into work_dir/dry-run, list the files a sync would upload")
+			fs.boolVar(&o.PendingOnly, "p", "pending-only", false, "Only retry earlier uploads: archives waiting in pending_dir, files a sync could not upload")
 			fs.listVar(&tasks, "t", "tasks", "<a,b>", "Only run these tasks (same as naming them as arguments)")
+			fs.stringVar(&o.Mode, "", "mode", "<archive|sync>", "", "Only run tasks of this mode")
 			fs.boolVar(&failFast, "", "fail-fast", false, "Stop at the first failed task (default: run the others)")
 			fs.boolVar(&verbose, "v", "verbose", false, "Debug logging for this run")
 			// The default; kept so that old scripts with -k still work.
 			fs.boolVar(&keepGoing, "k", "keep-going", true, "Keep running other tasks after a failure").hidden = true
 			return func(args []string) error {
 				o.ContinueOnError = keepGoing && !failFast
-				return app.runExecute(opts.config, append(tasks, args...), o, verbose)
+				names := append(tasks, args...)
+				if o.Mode != "" && !slices.Contains(config.Modes, o.Mode) {
+					return usageErrorf("run", "unknown --mode %q (one of: %s)", o.Mode, strings.Join(config.Modes, ", "))
+				}
+				if o.Mode != "" && len(names) > 0 {
+					return usageErrorf("run", "use either task names or --mode, not both")
+				}
+				return app.runExecute(opts.config, names, o, verbose)
 			}
 		},
 	}
@@ -361,6 +376,10 @@ func FormatPlan(resolved []config.ResolvedTask, includeDisabled bool) string {
 		if len(task.Exclude) > 0 {
 			fmt.Fprintf(&out, "  Exclude: %s\n", strings.Join(task.Exclude, ", "))
 		}
+		if task.IsSync() {
+			writeSyncPlan(&out, task)
+			continue
+		}
 		fmt.Fprintf(&out, "  Archive: compress=%t format=%s encrypt=%t method=%s\n", task.Compress, task.ArchiveFormat, task.Encrypt, task.EncryptionMethod)
 		fmt.Fprintf(&out, "  Unchanged: skip_upload_if_unchanged=%t quick_unchanged_check=%t full_check_interval=%s\n",
 			task.SkipUploadIfUnchanged, task.QuickUnchangedCheck, displayInterval(task.FullCheckInterval.Duration))
@@ -378,6 +397,35 @@ func FormatPlan(resolved []config.ResolvedTask, includeDisabled bool) string {
 		}
 	}
 	return out.String()
+}
+
+// writeSyncPlan renders what is different for a task with mode = "sync".
+func writeSyncPlan(out *strings.Builder, task config.ResolvedTask) {
+	encryption := "encrypt=false"
+	if task.Encrypt {
+		encryption = fmt.Sprintf("encrypt=true method=%s", task.EncryptionMethod)
+	}
+	fmt.Fprintf(out, "  Mode: sync (every new or changed file on its own; nothing is deleted remotely) %s\n", encryption)
+	fmt.Fprintf(out, "  Unchanged: quick_unchanged_check=%t full_check_interval=%s\n", task.QuickUnchangedCheck, displayInterval(task.FullCheckInterval.Duration))
+	fmt.Fprintf(out, "  State: %s\n", task.SyncDir)
+	for _, target := range task.Targets {
+		fmt.Fprintf(out, "  Upload: storage=%s type=%s\n", target.Name, target.Type)
+		for _, source := range task.Sources {
+			base := filepath.Base(source)
+			example := base + config.EncryptedSuffix(task) // a single file
+			if info, err := os.Stat(source); err != nil || info.IsDir() {
+				example = base + "/<path>" + config.EncryptedSuffix(task)
+			}
+			fmt.Fprintf(out, "          %s -> %s", source, path.Join("/", target.ResolvedRemotePath, example))
+			if target.LocalPath != "" {
+				fmt.Fprintf(out, " (%s)", filepath.Join(target.LocalPath, example))
+			}
+			out.WriteString("\n")
+		}
+		fmt.Fprintf(out, "          attempts=%d retry_delay=%s connect_timeout=%s upload_timeout=%s stall_timeout=%s\n",
+			target.Retry, displayTimeout(target.RetryDelay.Duration), displayTimeout(target.ConnectTimeout.Duration),
+			displayTimeout(target.UploadTimeout.Duration), displayTimeout(target.StallTimeout.Duration))
+	}
 }
 
 // displayTimeout renders 0 as "unlimited".
@@ -412,7 +460,11 @@ func FormatSummary(loaded config.Config, resolved []config.ResolvedTask) string 
 
 	fmt.Fprintf(&out, "Tasks: %d\n", len(resolved))
 	for _, task := range resolved {
-		fmt.Fprintf(&out, "- %s: %d source(s), %d target(s), enabled=%t\n", task.Name, len(task.Sources), len(task.Targets), task.Enabled)
+		mode := ""
+		if task.IsSync() {
+			mode = ", mode=sync"
+		}
+		fmt.Fprintf(&out, "- %s: %d source(s), %d target(s), enabled=%t%s\n", task.Name, len(task.Sources), len(task.Targets), task.Enabled, mode)
 	}
 	return out.String()
 }
