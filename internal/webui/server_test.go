@@ -379,6 +379,44 @@ keep_archive_mode = "all"
 	}
 }
 
+func TestSyncTaskPages(t *testing.T) {
+	ts := newTestServer(t, `
+[[tasks]]
+name = "photos"
+mode = "sync"
+sources = ["{dir}/src"]
+[[tasks.targets]]
+storage = "disk"
+remote_path = "/sync/"
+`)
+	ts.login()
+	resp, _ := ts.post("/jobs", url.Values{"csrf_token": {ts.csrf()}, "task": {"photos"}, "mode": {"run"}}, nil)
+	id := strings.TrimPrefix(resp.Header.Get("Location"), "/jobs/")
+	if status, output := ts.waitJob(id); status != jobStatusOK {
+		t.Fatalf("job %s: %s\n%s", id, status, output)
+	}
+	if data, err := os.ReadFile(filepath.Join(ts.dir, "dest", "sync", "src", "a.txt")); err != nil || string(data) != "hello" {
+		t.Fatalf("uploaded file: %q, %v", data, err)
+	}
+	if _, body := ts.get("/"); !strings.Contains(body, `<span class="badge badge-muted">Sync</span>`) {
+		t.Fatalf("overview must mark sync tasks:\n%s", body)
+	}
+	_, body := ts.get("/tasks/photos")
+	for _, want := range []string{"badge-ok", "Last upload", "1 · 5 B", "sync, every file on its own"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("task page lacks %q", want)
+		}
+	}
+	for _, wrong := range []string{"File name example", "Archives kept locally", "Latest archive"} {
+		if strings.Contains(body, wrong) {
+			t.Errorf("task page of a sync task shows %q", wrong)
+		}
+	}
+	if _, body := ts.get("/tasks/docs"); !strings.Contains(body, "File name example") {
+		t.Error("task page of an archive task must stay as it is")
+	}
+}
+
 func TestBrokenConfigIsShownNotFatal(t *testing.T) {
 	ts := newTestServer(t, "")
 	ts.login()

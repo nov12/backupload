@@ -1,5 +1,6 @@
 // Package service installs backupload as system services: a daily scheduled
-// `backupload run`, and `backupload serve` (web UI) started at boot.
+// `backupload run`, a frequent `backupload run --mode sync` for sync tasks,
+// and `backupload serve` (web UI) started at boot.
 //
 // Supported are systemd (servers, Raspberry Pi OS, OpenMediaVault, ...) and
 // OpenWrt (cron for the schedule, procd for the web UI). For systems whose
@@ -21,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nov12/backupload/internal/config"
 )
 
 // Marker identifies the files and crontab lines written by Install.
@@ -74,11 +77,14 @@ type Spec struct {
 	Config string // absolute path of the config file
 	// Times are the daily run times ("03:30"); none installs no schedule.
 	Times []string
+	// SyncEvery is how often sync tasks run besides that, from
+	// ParseInterval; 0 installs no such schedule.
+	SyncEvery time.Duration
 	// WebUI installs `backupload serve` as a service started at boot.
 	WebUI bool
-	// User runs both as this user; "" is root.
+	// User runs all of them as this user; "" is root.
 	User string
-	// TZ sets the time zone of both; "" keeps the system's.
+	// TZ sets the time zone of all of them; "" keeps the system's.
 	TZ string
 }
 
@@ -112,6 +118,30 @@ func ParseTimes(list string) ([]string, error) {
 	return times, nil
 }
 
+// ParseInterval checks how often sync tasks run: whole minutes that divide an
+// hour or whole hours that divide a day, because cron can only express those,
+// or 0 for never.
+func ParseInterval(text string) (time.Duration, error) {
+	const day = 24 * time.Hour
+	d, err := config.ParseDuration(text)
+	if err != nil {
+		return 0, err
+	}
+	if d == 0 || (d >= time.Minute && d < time.Hour && d%time.Minute == 0 && time.Hour%d == 0) ||
+		(d >= time.Hour && d <= day && d%time.Hour == 0 && day%d == 0) {
+		return d, nil
+	}
+	return 0, fmt.Errorf("%q is not possible: use minutes that divide an hour or hours that divide a day, such as 1m, 5m, 15m, 1h or 6h, or 0", text)
+}
+
+// FormatInterval renders an interval from ParseInterval: "5m", "2h".
+func FormatInterval(d time.Duration) string {
+	if d >= time.Hour {
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dm", int(d.Minutes()))
+}
+
 // File is a file Install writes. For a crontab, Content holds the managed
 // lines only; the rest of the crontab is kept.
 type File struct {
@@ -131,11 +161,12 @@ type Plan struct {
 const (
 	ComponentRun   = "scheduled run"
 	ComponentWebUI = "web UI"
+	ComponentSync  = "scheduled sync"
 )
 
 // Component is the state of one installed service.
 type Component struct {
-	Name string // ComponentRun or ComponentWebUI
+	Name string // ComponentRun, ComponentWebUI or ComponentSync
 	Path string // the unit, init script or crontab
 	// Installed: the file exists. Managed: it carries Marker; files without
 	// it were written by hand and are left alone.
@@ -303,19 +334,48 @@ func shellCommand(args ...string) string {
 func runArgs(spec Spec) []string   { return []string{spec.Binary, "-c", spec.Config, "run"} }
 func serveArgs(spec Spec) []string { return []string{spec.Binary, "-c", spec.Config, "serve"} }
 
+// syncArgs selects the sync tasks by mode, not by name, so that tasks added
+// to the config later are synced too.
+func syncArgs(spec Spec) []string { return append(runArgs(spec), "--mode", "sync") }
+
+// scheduled reports whether spec runs anything on a schedule.
+func (spec Spec) scheduled() bool { return len(spec.Times) > 0 || spec.SyncEvery > 0 }
+
 // cronLines are crontab lines running spec at its times, each ending in
 // cronMarker. Output goes to syslog: cron would discard it.
 func cronLines(spec Spec) []string {
-	command := shellCommand(runArgs(spec)...)
-	if spec.TZ != "" {
-		command = "TZ=" + shellQuote(spec.TZ) + " " + command
+	line := func(when string, args []string) string {
+		command := shellCommand(args...)
+		if spec.TZ != "" {
+			command = "TZ=" + shellQuote(spec.TZ) + " " + command
+		}
+		return fmt.Sprintf("%s %s 2>&1 | logger -t backupload %s", when, command, cronMarker)
 	}
 	var lines []string
 	for _, t := range spec.Times {
 		hour, minute := clock(t)
-		lines = append(lines, fmt.Sprintf("%d %d * * * %s 2>&1 | logger -t backupload %s", minute, hour, command, cronMarker))
+		lines = append(lines, line(fmt.Sprintf("%d %d * * *", minute, hour), runArgs(spec)))
+	}
+	if spec.SyncEvery > 0 {
+		lines = append(lines, line(cronInterval(spec.SyncEvery), syncArgs(spec)))
 	}
 	return lines
+}
+
+// cronInterval is the cron schedule for an interval from ParseInterval.
+func cronInterval(d time.Duration) string {
+	switch minutes, hours := int(d.Minutes()), int(d.Hours()); {
+	case minutes == 1:
+		return "* * * * *"
+	case minutes < 60:
+		return fmt.Sprintf("*/%d * * * *", minutes)
+	case hours == 1:
+		return "0 * * * *"
+	case hours < 24:
+		return fmt.Sprintf("0 */%d * * *", hours)
+	default:
+		return "0 0 * * *"
+	}
 }
 
 // clock splits a time from ParseTimes into hour and minute.
@@ -336,7 +396,7 @@ func (cronOnly) Defaults(spec Spec) Spec { return spec }
 
 func (cronOnly) Plan(spec Spec) Plan {
 	var plan Plan
-	if len(spec.Times) > 0 {
+	if spec.scheduled() {
 		plan.Files = append(plan.Files, File{Path: "crontab (crontab -e, or the system's task scheduler)", Crontab: true, Content: strings.Join(cronLines(spec), "\n") + "\n"})
 	}
 	if spec.WebUI {

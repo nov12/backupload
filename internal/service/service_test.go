@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeSystem is a System in a temporary root that records commands.
@@ -438,5 +439,83 @@ func TestOpenWrtZoneWithSpaces(t *testing.T) {
 	m, _ := New("openwrt", sys.System)
 	if spec := m.Defaults(testSpec); spec.TZ != "America/Argentina/Buenos_Aires" {
 		t.Fatalf("LuCI zone names with spaces: %q", spec.TZ)
+	}
+}
+
+func TestParseInterval(t *testing.T) {
+	t.Parallel()
+	for text, cron := range map[string]string{"1m": "* * * * *", "5m": "*/5 * * * *", "60s": "* * * * *", "30m": "*/30 * * * *", "1h": "0 * * * *", "60m": "0 * * * *", "6h": "0 */6 * * *", "24h": "0 0 * * *", "1d": "0 0 * * *"} {
+		d, err := ParseInterval(text)
+		if err != nil || cronInterval(d) != cron {
+			t.Errorf("%s: %q, %v; want %q", text, cronInterval(d), err, cron)
+		}
+		if again, err := ParseInterval(FormatInterval(d)); err != nil || again != d {
+			t.Errorf("%s is formatted as %s", text, FormatInterval(d))
+		}
+	}
+	if d, err := ParseInterval("0"); d != 0 || err != nil {
+		t.Errorf("0: %v, %v", d, err)
+	}
+	for _, bad := range []string{"30s", "7m", "90m", "5h", "2d", "-5m", "often"} {
+		if _, err := ParseInterval(bad); err == nil {
+			t.Errorf("ParseInterval(%q) must fail", bad)
+		}
+	}
+}
+
+func TestSyncSchedule(t *testing.T) {
+	t.Parallel()
+	spec := testSpec
+	spec.SyncEvery = 5 * time.Minute
+
+	sys := newFakeSystem(t)
+	m, _ := New("systemd", sys.System)
+	if _, err := m.Install(spec, false); err != nil {
+		t.Fatal(err)
+	}
+	if unit := sys.read(t, "/etc/systemd/system/backupload-sync.service"); !strings.Contains(unit, "Type=oneshot\nExecStart=/usr/local/bin/backupload -c /etc/backupload/config.toml run --mode sync\n") {
+		t.Fatalf("unit:\n%s", unit)
+	}
+	sys.outputs["systemctl is-enabled backupload-sync.timer"] = "enabled"
+	sys.outputs["systemctl is-active backupload-sync.timer"] = "active"
+	status, err := m.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sync := status[2]; sync.Name != ComponentSync || !sync.Active || sync.Schedule != "5m after the last sync" || !strings.HasSuffix(sync.Command, "run --mode sync") {
+		t.Fatalf("status: %+v", sync)
+	}
+	sys.takeCommands()
+	if removed, err := m.Uninstall(); err != nil || len(removed) != 5 {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+	for _, command := range sys.takeCommands() {
+		if strings.HasSuffix(command, "backupload-sync.service") {
+			t.Fatalf("a sync in progress is left to finish: %s", command)
+		}
+	}
+
+	sys = newFakeSystem(t)
+	m, _ = New("openwrt", sys.System)
+	if _, err := m.Install(spec, false); err != nil {
+		t.Fatal(err)
+	}
+	crontab := sys.read(t, "/etc/crontabs/root")
+	if want := "*/5 * * * * /usr/local/bin/backupload -c /etc/backupload/config.toml run --mode sync 2>&1 | logger -t backupload # backupload service\n"; !strings.Contains(crontab, want) || strings.Count(crontab, "\n") != 2 {
+		t.Fatalf("crontab:\n%s", crontab)
+	}
+	if status, err = m.Status(); err != nil {
+		t.Fatal(err)
+	}
+	if run, sync := status[0], status[2]; run.Schedule != "daily at 03:30" || strings.Contains(run.Command, "--mode") || !sync.Managed || sync.Schedule != "cron */5 * * * *" {
+		t.Fatalf("status: %+v %+v", run, sync)
+	}
+	// Only syncs scheduled: the crontab stays in use.
+	spec.Times = nil
+	if _, err := m.Install(spec, false); err != nil {
+		t.Fatal(err)
+	}
+	if crontab := sys.read(t, "/etc/crontabs/root"); strings.Count(crontab, "\n") != 1 || !strings.Contains(crontab, "--mode sync") {
+		t.Fatalf("crontab:\n%s", crontab)
 	}
 }

@@ -50,6 +50,12 @@ func errNotRegular(info fs.FileInfo) error {
 // Only regular files are collected: FIFOs would block forever when opened and
 // device files could be read endlessly.
 func collectEntries(sources []string, exclude []string, followSymlinks bool) ([]FileEntry, []EntrySkip, error) {
+	return collectEntriesExcept(sources, exclude, followSymlinks, nil)
+}
+
+// collectEntriesExcept is collectEntries leaving out the directories below a
+// source for which skipDir (may be nil) returns true.
+func collectEntriesExcept(sources []string, exclude []string, followSymlinks bool, skipDir func(path string) bool) ([]FileEntry, []EntrySkip, error) {
 	entries := make([]FileEntry, 0)
 	skipped := make([]EntrySkip, 0)
 
@@ -101,6 +107,9 @@ func collectEntries(sources []string, exclude []string, followSymlinks bool) ([]
 				}
 				if relToSource == "." {
 					return nil
+				}
+				if skipDir != nil && dirEntry.IsDir() && skipDir(path) {
+					return filepath.SkipDir
 				}
 
 				relPath := filepath.ToSlash(filepath.Join(baseName, relToSource))

@@ -39,7 +39,20 @@ type RunOptions struct {
 	// PendingOnly skips collecting/archiving entirely and only (re)uploads
 	// archives already waiting in pending_dir. Tasks without pending archives
 	// are skipped. Combined with DryRun it only lists what would be uploaded.
+	// Sync tasks only upload the files the last run could not upload.
 	PendingOnly bool
+	// Mode limits the run to tasks of this mode (config.ModeArchive or
+	// config.ModeSync); "" runs both.
+	Mode string
+}
+
+// selects reports whether the options run the task.
+func (o RunOptions) selects(task config.ResolvedTask) bool {
+	if !task.Enabled || (o.Mode != "" && task.Mode != o.Mode) {
+		return false
+	}
+	_, named := o.OnlyTasks[task.Name]
+	return named || len(o.OnlyTasks) == 0
 }
 
 // NewEngine creates a new execution engine writing logs to the supplied writer.
@@ -57,7 +70,10 @@ func (e *Engine) SetTimezone(loc *time.Location) {
 	e.logger.loc = loc
 }
 
-// Run executes all enabled tasks with the full backup pipeline.
+// Run executes the selected tasks: first the archive tasks with the full
+// backup pipeline, under the run lock of work_dir, then the sync tasks, each
+// under its own lock. So a sync never keeps archives from being made, or the
+// other way round, when they are started at the same time.
 //
 // Execution is intentionally sequential to avoid sudden CPU/bandwidth spikes
 // during compression and uploads. Cancelling ctx (Ctrl-C / SIGTERM) stops at
@@ -70,16 +86,87 @@ func (engine *Engine) Run(ctx context.Context, cfg config.Config, options RunOpt
 	engine.logger.Debugf("engine run: resolved %d task(s), work_dir=%s state_file=%s pending_only=%t dry_run=%t",
 		len(resolvedTasks), cfg.Global.WorkDir, cfg.Global.StateFile, options.PendingOnly, options.DryRun)
 
+	var archives, syncs []config.ResolvedTask
+	for _, task := range resolvedTasks {
+		switch {
+		case !options.selects(task):
+		case task.IsSync():
+			syncs = append(syncs, task)
+		default:
+			archives = append(archives, task)
+		}
+	}
+	if options.Mode != "" && len(archives)+len(syncs) == 0 {
+		engine.logger.Warnf("no enabled task has mode = %q, nothing to run", options.Mode)
+		return nil
+	}
+
+	var taskErrors []error
+	succeeded, busy := 0, 0
+	if len(archives) > 0 || len(syncs) == 0 {
+		var err error
+		succeeded, taskErrors, err = engine.runArchiveTasks(ctx, cfg, resolvedTasks, archives, options)
+		if err != nil {
+			if len(syncs) == 0 || !options.ContinueOnError {
+				return err
+			}
+			taskErrors = append(taskErrors, err)
+			engine.logger.Errorf("%s", err.Error())
+		}
+	}
+	for _, task := range syncs {
+		if ctx.Err() != nil || (len(taskErrors) > 0 && !options.ContinueOnError) {
+			break
+		}
+		err := engine.runSyncTask(ctx, cfg, task, options)
+		if errors.Is(err, errLocked) {
+			// Expected with frequent syncs: the one in progress does the work.
+			engine.logger.Infof("task %s: skipped, a sync of this task is still in progress", task.Name)
+			busy++
+			continue
+		}
+		if err != nil {
+			taskErr := fmt.Errorf("task %s failed: %w", task.Name, err)
+			taskErrors = append(taskErrors, taskErr)
+			engine.logger.Errorf("%s", taskErr.Error())
+			continue
+		}
+		succeeded++
+	}
+
+	if ctx.Err() != nil {
+		unfinished := "unfinished uploads stay in pending_dir"
+		if len(archives) == 0 && len(syncs) > 0 {
+			unfinished = "the next run uploads the remaining files"
+		}
+		taskErrors = append(taskErrors, fmt.Errorf("run interrupted (%v): state saved, %s", context.Cause(ctx), unfinished))
+	}
+	summary := fmt.Sprintf("run finished: %d task(s) succeeded", succeeded)
+	if busy > 0 {
+		summary += fmt.Sprintf(", %d skipped (already in progress)", busy)
+	}
+	if len(taskErrors) > 0 {
+		engine.logger.Infof("%s, %d error(s)", summary, len(taskErrors))
+		return errors.Join(taskErrors...)
+	}
+	engine.logger.Infof("%s", summary)
+	return nil
+}
+
+// runArchiveTasks runs the given archive tasks under the run lock. allTasks
+// are the tasks of the config, for migrating files of earlier versions. err
+// means that no task could run, e.g. because another run is in progress.
+func (engine *Engine) runArchiveTasks(ctx context.Context, cfg config.Config, allTasks, tasks []config.ResolvedTask, options RunOptions) (succeeded int, taskErrors []error, err error) {
 	workDir := cfg.Global.WorkDir
 	if strings.TrimSpace(workDir) == "" {
 		workDir = "."
 	}
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		return fmt.Errorf("create work_dir %q: %w", workDir, err)
+		return 0, nil, fmt.Errorf("create work_dir %q: %w", workDir, err)
 	}
 	lock, err := acquireRunLock(workDir)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	defer lock.Release()
 
@@ -88,18 +175,18 @@ func (engine *Engine) Run(ctx context.Context, cfg config.Config, options RunOpt
 	engine.dryRunDir = filepath.Join(workDir, "dry-run")
 	_ = os.RemoveAll(engine.tmpDir)
 	if err := os.MkdirAll(engine.tmpDir, 0o755); err != nil {
-		return fmt.Errorf("create temp dir: %w", err)
+		return 0, nil, fmt.Errorf("create temp dir: %w", err)
 	}
 	defer os.RemoveAll(engine.tmpDir)
 
-	if err := engine.prepareLocalPaths(cfg, resolvedTasks, options); err != nil {
-		return err
+	if err := engine.prepareLocalPaths(cfg, tasks); err != nil {
+		return 0, nil, err
 	}
 
 	stateStore := NewStateStore(cfg.Global.StateFile)
 	state, err := stateStore.Load()
 	if err != nil {
-		return fmt.Errorf("load state: %w", err)
+		return 0, nil, fmt.Errorf("load state: %w", err)
 	}
 	engine.store, engine.state = stateStore, &state
 
@@ -110,11 +197,11 @@ func (engine *Engine) Run(ctx context.Context, cfg config.Config, options RunOpt
 		}
 		engine.absolutizeStatePaths(base, &state)
 		if state.Version < 2 {
-			engine.migrateLegacyLayout(cfg, resolvedTasks, &state)
+			engine.migrateLegacyLayout(cfg, allTasks, &state)
 		}
 		state.Version = currentStateVersion
 		if err := stateStore.Save(state); err != nil {
-			return fmt.Errorf("save migrated state: %w", err)
+			return 0, nil, fmt.Errorf("save migrated state: %w", err)
 		}
 	}
 
@@ -122,17 +209,7 @@ func (engine *Engine) Run(ctx context.Context, cfg config.Config, options RunOpt
 		_ = os.RemoveAll(engine.dryRunDir)
 	}
 
-	var taskErrors []error
-	succeeded := 0
-	for _, task := range resolvedTasks {
-		if !task.Enabled {
-			continue
-		}
-		if len(options.OnlyTasks) > 0 {
-			if _, ok := options.OnlyTasks[task.Name]; !ok {
-				continue
-			}
-		}
+	for _, task := range tasks {
 		if ctx.Err() != nil {
 			break
 		}
@@ -158,30 +235,27 @@ func (engine *Engine) Run(ctx context.Context, cfg config.Config, options RunOpt
 	if err := stateStore.Save(state); err != nil {
 		taskErrors = append(taskErrors, fmt.Errorf("save state: %w", err))
 	}
-	if ctx.Err() != nil {
-		taskErrors = append(taskErrors, fmt.Errorf("run interrupted (%v): state saved, unfinished uploads stay in pending_dir", context.Cause(ctx)))
-	}
-	if len(taskErrors) > 0 {
-		engine.logger.Infof("run finished: %d task(s) succeeded, %d error(s)", succeeded, len(taskErrors))
-		return errors.Join(taskErrors...)
-	}
-	engine.logger.Infof("run finished: %d task(s) succeeded", succeeded)
-	return nil
+	return succeeded, taskErrors, nil
 }
 
 // recordResult stores the outcome of one task run in the state (saved at the end of Run).
 func (engine *Engine) recordResult(ctx context.Context, taskName string, started time.Time, err error) {
 	ts := engine.state.Tasks[taskName]
 	ts.LastAttemptAt = started
+	ts.LastResult, ts.LastError = resultOf(ctx, err)
+	engine.state.Tasks[taskName] = ts
+}
+
+// resultOf turns the outcome of a task into LastResult and LastError.
+func resultOf(ctx context.Context, err error) (result, message string) {
 	switch {
 	case err == nil:
-		ts.LastResult, ts.LastError = ResultSuccess, ""
+		return ResultSuccess, ""
 	case ctx.Err() != nil:
-		ts.LastResult, ts.LastError = ResultInterrupted, truncateError(err.Error())
+		return ResultInterrupted, truncateError(err.Error())
 	default:
-		ts.LastResult, ts.LastError = ResultFailed, truncateError(err.Error())
+		return ResultFailed, truncateError(err.Error())
 	}
-	engine.state.Tasks[taskName] = ts
 }
 
 func truncateError(message string) string {
@@ -505,7 +579,7 @@ func manifestHash(task config.ResolvedTask, entries []FileEntry) string {
 // Destination directories of local/nfs/smb targets are NOT created here: for
 // nfs/smb that would silently create them on the local disk when the share is
 // not mounted. They are created at upload time after the endpoint check.
-func (engine *Engine) prepareLocalPaths(cfg config.Config, tasks []config.ResolvedTask, options RunOptions) error {
+func (engine *Engine) prepareLocalPaths(cfg config.Config, tasks []config.ResolvedTask) error {
 	engine.logger.Debugf("preparing local paths: work_dir=%s state_file=%s", cfg.Global.WorkDir, cfg.Global.StateFile)
 
 	if strings.TrimSpace(cfg.Global.StateFile) != "" {
@@ -523,15 +597,6 @@ func (engine *Engine) prepareLocalPaths(cfg config.Config, tasks []config.Resolv
 	}
 
 	for _, task := range tasks {
-		if !task.Enabled {
-			continue
-		}
-		if len(options.OnlyTasks) > 0 {
-			if _, ok := options.OnlyTasks[task.Name]; !ok {
-				continue
-			}
-		}
-
 		if err := os.MkdirAll(task.OutputDir, 0o755); err != nil {
 			return fmt.Errorf("create output_dir for task %q: %w", task.Name, err)
 		}

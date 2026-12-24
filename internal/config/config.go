@@ -191,7 +191,9 @@ func (w WebUIConfig) TLSEnabled() bool {
 
 // Task describes a single backup job.
 type Task struct {
-	Name    string       `toml:"name" json:"name"`
+	Name string `toml:"name" json:"name"`
+	// Mode is ModeArchive (default) or ModeSync.
+	Mode    string       `toml:"mode" json:"mode,omitempty"`
 	Enabled *bool        `toml:"enabled" json:"enabled,omitempty"`
 	Sources []string     `toml:"sources" json:"sources"`
 	Exclude []string     `toml:"exclude" json:"exclude,omitempty"`
@@ -227,6 +229,7 @@ type ResolvedTarget struct {
 // ResolvedTask is the effective task with defaults applied.
 type ResolvedTask struct {
 	Name                  string           `json:"name"`
+	Mode                  string           `json:"mode"`
 	Enabled               bool             `json:"enabled"`
 	Sources               []string         `json:"sources"`
 	Exclude               []string         `json:"exclude,omitempty"`
@@ -252,6 +255,9 @@ type ResolvedTask struct {
 	Targets               []ResolvedTarget `json:"targets"`
 	// RunToken is this run's value for {rand}, shared by file name and remote paths.
 	RunToken string `json:"-"`
+	// SyncDir holds the state, lock and temporary files of a sync task (see
+	// SyncDirFor); "" for archive tasks.
+	SyncDir string `json:"sync_dir,omitempty"`
 }
 
 // Load reads and validates a configuration file. Relative paths in it are
@@ -442,6 +448,7 @@ func validate(cfg *Config) error {
 	}
 	checkWebUI(cfg)
 
+	var resolvedTasks []ResolvedTask
 	seen := make(map[string]struct{}, len(cfg.Tasks))
 	sanitized := make(map[string]string, len(cfg.Tasks))
 	for index, task := range cfg.Tasks {
@@ -459,6 +466,9 @@ func validate(cfg *Config) error {
 			return fmt.Errorf("task names %q and %q collide after sanitization (%q)", other, task.Name, token)
 		}
 		sanitized[token] = task.Name
+		if task.Mode != "" && !contains(Modes, task.Mode) {
+			return fmt.Errorf("task %q uses unsupported mode %q (one of: %s)", task.Name, task.Mode, strings.Join(Modes, ", "))
+		}
 
 		if len(task.Sources) == 0 {
 			return fmt.Errorf("task %q must define at least one source", task.Name)
@@ -468,6 +478,8 @@ func validate(cfg *Config) error {
 		if err != nil {
 			return err
 		}
+
+		resolvedTasks = append(resolvedTasks, resolvedTask)
 
 		if resolvedTask.Compress && !contains([]string{"zip", "tar.gz", "tar.zst"}, resolvedTask.ArchiveFormat) {
 			return fmt.Errorf("task %q uses unsupported archive_format %q", task.Name, resolvedTask.ArchiveFormat)
@@ -500,6 +512,16 @@ func validate(cfg *Config) error {
 			if !contains([]string{"age", "openssl"}, resolvedTask.EncryptionMethod) {
 				return fmt.Errorf("task %q uses unsupported encryption_method %q", task.Name, resolvedTask.EncryptionMethod)
 			}
+		}
+		if resolvedTask.IsSync() {
+			warnings, err := validateSyncTask(task, resolvedTask, cfg.Storage)
+			if err != nil {
+				return fmt.Errorf("task %q: %w", task.Name, err)
+			}
+			for _, warning := range warnings {
+				cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("task %q: %s", task.Name, warning))
+			}
+		} else if resolvedTask.Encrypt {
 			// Missing encryption key is a warning, not a hard error.
 			// At runtime the engine will log the warning and proceed without encryption.
 			switch resolvedTask.EncryptionMethod {
@@ -513,6 +535,10 @@ func validate(cfg *Config) error {
 				}
 			}
 		}
+	}
+
+	if err := checkSyncOverlap(resolvedTasks); err != nil {
+		return err
 	}
 
 	storageNames := make([]string, 0, len(cfg.Storage))
@@ -659,6 +685,12 @@ func resolveTask(global GlobalConfig, storagePool map[string]Storage, task Task,
 		RunToken:              runToken,
 	}
 	resolved.PasswordSet = resolved.Password != ""
+	if resolved.Mode = task.Mode; resolved.Mode == "" {
+		resolved.Mode = ModeArchive
+	}
+	if resolved.IsSync() {
+		resolved.SyncDir = SyncDirFor(global.WorkDir, task.Name)
+	}
 
 	vars := TemplateVars{
 		Task:       resolved.Name,

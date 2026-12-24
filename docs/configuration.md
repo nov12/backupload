@@ -6,6 +6,7 @@ The configuration is TOML, read from `config.toml` in the current directory unle
 
 - [Layout](#layout)
 - [Options](#options)
+- [Sync tasks](#sync-tasks)
 - [File name templates](#file-name-templates)
 - [Passwords and keys](#passwords-and-keys)
 - [Timeouts and retries](#timeouts-and-retries)
@@ -60,6 +61,7 @@ Relative paths (`work_dir`, `state_file`, `log_file`, `output_dir`, `sources`, t
 | `global.age_recipient` / `password` / `password_file` | Encryption key; see [encryption](#encryption) |
 | `global.follow_symlinks` | Follow symbolic links, default `false` |
 | `tasks[].name` | Task name, must be unique |
+| `tasks[].mode` | `archive` (default): pack everything into one archive and upload that; `sync`: upload every new or changed file on its own, see [sync tasks](#sync-tasks) |
 | `tasks[].enabled` | `false` skips the task |
 | `tasks[].sources` | Files and directories to back up |
 | `tasks[].exclude` | Exclude patterns (glob) |
@@ -76,6 +78,54 @@ Relative paths (`work_dir`, `state_file`, `log_file`, `output_dir`, `sources`, t
 Every backup option in `global` except `log_*`, `work_dir`, `state_file` and the network timeouts can be overridden per task inside `[[tasks]]`.
 
 Durations are written as `"90s"`, `"30m"`, `"2h30m"`, `"7d"` or as plain seconds (`1800`).
+
+## Sync tasks
+
+```toml
+[[tasks]]
+name = "photos"
+mode = "sync"
+sources = ["/mnt/data/photos"]
+
+[[tasks.targets]]
+storage = "nas"
+remote_path = "/backup/"
+# /mnt/data/photos/2026/a.jpg → /backup/photos/2026/a.jpg
+```
+
+A task with `mode = "sync"` makes no archive: every run uploads the files that are new or whose content changed, one by one, keeping the name of the source directory and the structure below it. It suits files that change often and that you want to fetch back one at a time, such as photos and documents. Use the default archive mode to keep old versions, or to restore everything at once including permissions and modification times. The same files can be in a task of each kind.
+
+**Running it**
+
+- `backupload run` runs every task, archives first, then syncs; `run --mode sync` runs only the sync tasks, `run photos` only this one.
+- When an enabled task has `mode = "sync"`, `service install` schedules `run --mode sync` every 5 minutes besides the daily run. Change that with `--sync-every 1m`; `--sync-every 0` leaves syncing to the daily run. Run `service install` again after adding the first sync task; later ones are included automatically.
+- Every sync task has its own run lock and state (`work_dir/sync/<task>/`), so syncs and archive runs never wait for each other. When the previous sync of a task is still going, a new run skips the task, which is not a failure.
+- `run -n` lists what would be uploaded, `run -p` only retries files that could not be uploaded, and `status` shows how many are waiting.
+
+**What is uploaded**
+
+- A file with the same size and modification time counts as unchanged. Otherwise the SHA-256 of its content decides, so a file that was only touched is not uploaded again. `quick_unchanged_check` and `full_check_interval` work as usual: by default all content is compared again every 7 days.
+- Local records, kept per target, decide what has been uploaded. Remote copies that someone else deletes or changes are therefore not noticed, and `check_remote_exists` has no effect. To upload everything again, delete `work_dir/sync/<task>/`. Pointing the storage at another server, bucket or path uploads everything there by itself.
+- Files deleted or renamed locally are **not deleted** remotely.
+- Only the latest content of a path is kept: a file damaged or changed by mistake replaces its remote copy with the next sync. Use an archive task, or versioning on the storage, to get old versions back.
+- A file that changes while it is uploaded is uploaded again by the next run. Files that are written all the time (running databases, virtual machine disks) are not suitable: exclude them, or back up an export. While there is one, "last success" does not advance, which `status --max-age` reports.
+- A file that fails does not stop the others; after 3 failures in a row a target is left alone for the rest of the run.
+- Files with a backslash or control characters (such as line breaks) in their name are skipped and logged as `SKIP_FILE`. `work_dir` and the task's own local target directories are left out when they are inside a source.
+- WebDAV and FTP write to the final file directly: if replacing one is interrupted, an incomplete copy may stay there until the next run uploads it again. S3 and local / nfs / smb are not affected.
+
+**Limits**
+
+- `remote_path` / `subdir` cannot contain `{date}`, `{time}` or `{rand}`: the path would change and everything be uploaded each time. `{task}` and `{hostname}` are fine.
+- Sources of one task must have different names, and two sync tasks cannot upload a source of the same name to the same place, since the files would overwrite each other.
+- Archive settings (compression, `filename_template`, `keep_archive_mode`, `output_dir`, ...) have no effect; setting them on a sync task gives a warning.
+
+**Encryption**
+
+- With `encrypt = true` every file is encrypted on its own and gets the suffix `.age` or `.enc`. **File and directory names are not encrypted.**
+- Without a key the configuration is rejected; files are never uploaded unencrypted instead.
+- `encryption_method = "age"` needs `age_recipient`: age makes passwords slow on purpose, about a second and 256 MB of memory for every file. To use only a password, choose `openssl`.
+- Turning encryption on for a task that has synced before uploads every file again under its new name. The unencrypted copies stay on the target; the log reminds you to delete them.
+- Decrypt one file with `backupload decrypt -i key.txt a.jpg.age`, a whole directory with `find photos -name '*.age' -exec backupload decrypt -i key.txt {} \;`.
 
 ## File name templates
 
@@ -160,14 +210,14 @@ Each full comparison records `last_full_check_at` in the state file; `--dry-run`
 
 ## Run lock, interrupts and local directories
 
-- `run` holds `work_dir/backupload.lock`. Starting another run while one is in progress (e.g. a long upload) fails within a moment, naming the PID that holds the lock. The operating system releases the lock if the process dies. `status` shows whether a run is in progress.
+- `run` holds `work_dir/backupload.lock` during archive tasks (every [sync task](#sync-tasks) has a lock of its own). Starting another run while one is in progress (e.g. a long upload) fails within a moment, naming the PID that holds the lock. The operating system releases the lock if the process dies. `status` shows whether a run is in progress.
 - First Ctrl-C / SIGTERM: the current archive or upload is aborted, temporary files are removed and the state is saved; archives not yet uploaded stay pending for the next run. Press Ctrl-C again to force quit if a system call cannot be interrupted.
 - `run` creates `work_dir`, the state file's directory, every task's `output_dir` and pending directory, and an empty state file if none exists.
 - With `log_file` set, its directory and the file are created first; if that fails, a `WARN` is printed and logging continues on the console only.
 
 ## Encryption
 
-- With `encrypt = true` but no key, `validate` warns and `run` logs a warning and continues without encryption.
+- With `encrypt = true` but no key, `validate` warns and `run` logs a warning and continues without encryption. For [sync tasks](#sync-tasks) this is an error instead.
 - Change detection hashes the content **after compression and before encryption**, so changing the key does not cause a new upload.
 - **age** (recommended): set `age_recipient` to a public key from `age-keygen`, or only `password`.
 - **openssl**: set `password` / `password_file`; the output is OpenSSL-compatible. This mode has no integrity check, so prefer age.

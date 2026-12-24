@@ -87,7 +87,7 @@ backupload -c /etc/backupload/config.toml service install --at 03:30
 backupload -c /etc/backupload/config.toml service status
 ```
 
-它会在 `/etc/crontabs/root` 里加一行并启用 cron。运行时使用「系统 → 系统」中选择的时区（backupload 通过 `uci` 读取时区名称，因为它不认识 `TZ=CST-8` 这种写法），输出写入系统日志：`logread -e backupload`。使用 Web 界面版本且 `[webui]` 配置完整时，还会安装 `/etc/init.d/backupload`，由 procd 开机启动 Web 界面，停止后自动重启。`--print` 只显示 crontab 行和脚本，不做任何修改；`service uninstall` 删除两者，crontab 里的其他内容保持不变。
+它会在 `/etc/crontabs/root` 里加一行并启用 cron；配置里有[同步任务](configuration.zh-CN.md#同步任务)时再加一行，每 5 分钟同步一次。运行时使用「系统 → 系统」中选择的时区（backupload 通过 `uci` 读取时区名称，因为它不认识 `TZ=CST-8` 这种写法），输出写入系统日志：`logread -e backupload`。使用 Web 界面版本且 `[webui]` 配置完整时，还会安装 `/etc/init.d/backupload`，由 procd 开机启动 Web 界面，停止后自动重启。`--print` 只显示 crontab 行和脚本，不做任何修改；`service uninstall` 删除两者，crontab 里的其他内容保持不变。
 
 Web 界面默认监听 `127.0.0.1:8080`。要从局域网访问，可以设置 `webui.listen = "192.168.1.1:8080"`（路由器的局域网地址），或者保持默认，用 `ssh -L 8080:127.0.0.1:8080 root@192.168.1.1` 转发。
 
@@ -154,6 +154,8 @@ backupload -c /etc/backupload/config.toml status
 ```
 
 `service install` 会在 `/etc/systemd/system` 下写入 `backupload.service` 和 `backupload.timer`（`Persistent=true` 会在关机错过运行后补跑一次）；使用 Web 界面版本且 `[webui]` 配置完整时，还会写入 `backupload-webui.service`。再次执行即可修改时间（`--at 01:00,13:00`）或安装内容：没有选中的组件（`--no-schedule`、`--no-webui`）会被删除。`--user backup` 以其他用户运行；`--print` 只显示单元文件，不安装；`service uninstall` 删除它们。手动写过的同名单元文件，不加 `--force` 绝不会被替换。
+
+配置里有 `mode = "sync"` 的[同步任务](configuration.zh-CN.md#同步任务)时，还会写入 `backupload-sync.service` 和 `backupload-sync.timer`，每 5 分钟同步一次（`--sync-every 1m` 修改间隔）；输出用 `journalctl -u backupload-sync.service` 查看。
 
 没有 systemd 的系统（如使用 OpenRC 的 Alpine），用 `service install --print --init cron` 打印 crontab 行，再用 `crontab -e` 添加。
 

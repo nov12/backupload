@@ -4,7 +4,7 @@
 
 The `backupload-webui` flavour adds a `serve` command. In the browser you can:
 
-- see every task's last result, last run and last success, and how many archives wait for upload
+- see every task's last result, last run and last success, and how many archives or files wait for upload
 - open a task: its settings, upload targets, pending archives (and which targets already have them), archives kept locally
 - run one task or all, or only re-upload pending archives, watch the output live and abort if needed
 - read the end of `global.log_file` (runs from cron and from the web UI both write to it)
@@ -48,7 +48,7 @@ A broken `[webui]` section only stops `serve` from starting; `run` and `validate
 
 ## Running alongside cron
 
-Runs started in the browser execute inside the `serve` process and take the same run lock as `backupload run`. While cron is running, a run from the web UI fails within a moment and names the process holding the lock, and vice versa, so the two never work on the same pending directory and state file. The web UI runs one job at a time and keeps the last 10 in memory (cleared when `serve` restarts); the log file has the full history.
+Runs started in the browser execute inside the `serve` process and take the same run lock as `backupload run`. While cron is running, a run from the web UI fails within a moment and names the process holding the lock, and vice versa, so the two never work on the same pending directory and state file. Every [sync task](configuration.md#sync-tasks) has a lock of its own: a run from the web UI skips one that is being synced. The web UI runs one job at a time and keeps the last 10 in memory (cleared when `serve` restarts); the log file has the full history.
 
 On SIGTERM / Ctrl-C, `serve` aborts a running job, saves the state and exits.
 
@@ -97,6 +97,6 @@ backup.example.com {
 sudo /opt/backupload/backupload -c /etc/backupload/config.toml service install
 ```
 
-With the `backupload-webui` package and `webui.username` / `webui.password_hash` set, this installs the web UI as a service that starts at boot and restarts after a crash: `backupload-webui.service` on systemd, `/etc/init.d/backupload` (procd) on OpenWrt. It also schedules the daily run (`--no-schedule` skips it, `--no-webui` installs only the run). `backupload service status` shows both, `--print` shows the files without installing them, and `service uninstall` removes them.
+With the `backupload-webui` package and `webui.username` / `webui.password_hash` set, this installs the web UI as a service that starts at boot and restarts after a crash: `backupload-webui.service` on systemd, `/etc/init.d/backupload` (procd) on OpenWrt. It also schedules the daily run and, for [sync tasks](configuration.md#sync-tasks), frequent syncs (`--no-schedule` skips them, `--no-webui` leaves out the web UI). `backupload service status` shows them all, `--print` shows the files without installing them, and `service uninstall` removes them.
 
 Run the service as a user that can read the backup sources and write `work_dir` (`--user`, default root). For in-place upgrades, that user also needs write access to the binary's directory, e.g. `/opt/backupload/`; the generated unit has no read-only sandboxing such as `ProtectSystem=`, which would block upgrades.

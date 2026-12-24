@@ -30,7 +30,7 @@ func decryptCommand() *command {
 		args:    "<file>",
 		minArgs: 1,
 		maxArgs: 1,
-		summary: "Decrypt an archive that backupload encrypted (age or OpenSSL format)",
+		summary: "Decrypt an archive or synced file that backupload encrypted (age or OpenSSL format)",
 		config:  true,
 		details: `The format is detected from the file itself. The password comes from
 --password-file, from the task in the config file (--task), or is asked for (one
@@ -43,7 +43,8 @@ only appears once decryption succeeded.
 Examples:
   backupload decrypt docs_20261217.tar.gz.enc
   backupload decrypt --task docs docs_20261217.tar.gz.enc
-  backupload decrypt -i key.txt -o - photos.tar.zst.age | tar --zstd -x`,
+  backupload decrypt -i key.txt -o - photos.tar.zst.age | tar --zstd -x
+  find photos -name '*.age' -exec backupload decrypt -i key.txt {} \;    a synced directory`,
 		setup: func(app *App, fs *flagSet, opts *globalOptions) func([]string) error {
 			var o decryptOptions
 			fs.stringVar(&o.output, "o", "output", "<path>", "", "Where to write the result; - for stdout")

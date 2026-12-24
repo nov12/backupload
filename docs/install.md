@@ -87,7 +87,7 @@ backupload -c /etc/backupload/config.toml service install --at 03:30
 backupload -c /etc/backupload/config.toml service status
 ```
 
-This adds a line to `/etc/crontabs/root` and enables cron. The run uses the time zone chosen under System → System (backupload reads its name with `uci`, since `TZ=CST-8` is not understood), and its output goes to the system log: `logread -e backupload`. With the web UI package and a complete `[webui]` section, it also installs `/etc/init.d/backupload`, which starts the web UI at boot under procd and restarts it if it stops. `--print` shows the crontab line and the script without changing anything; `service uninstall` removes both and leaves the rest of the crontab alone.
+This adds a line to `/etc/crontabs/root` and enables cron; when the config has [sync tasks](configuration.md#sync-tasks), a second line syncs every 5 minutes. The run uses the time zone chosen under System → System (backupload reads its name with `uci`, since `TZ=CST-8` is not understood), and its output goes to the system log: `logread -e backupload`. With the web UI package and a complete `[webui]` section, it also installs `/etc/init.d/backupload`, which starts the web UI at boot under procd and restarts it if it stops. `--print` shows the crontab line and the script without changing anything; `service uninstall` removes both and leaves the rest of the crontab alone.
 
 The web UI listens on `127.0.0.1:8080` by default. To open it from the LAN, set `webui.listen = "192.168.1.1:8080"` (the router's LAN address), or keep the default and use `ssh -L 8080:127.0.0.1:8080 root@192.168.1.1`.
 
@@ -154,6 +154,8 @@ backupload -c /etc/backupload/config.toml status
 ```
 
 `service install` writes `backupload.service` and `backupload.timer` to `/etc/systemd/system` (`Persistent=true` catches up on a run missed while the machine was off) and, with the web UI package and a complete `[webui]` section, `backupload-webui.service`. Run it again to change the times (`--at 01:00,13:00`) or what is installed: components left out (`--no-schedule`, `--no-webui`) are removed. `--user backup` runs both as another user; `--print` shows the units without installing them; `service uninstall` removes them. Units you wrote by hand under the same names are never replaced without `--force`.
+
+When a task has [`mode = "sync"`](configuration.md#sync-tasks), it also writes `backupload-sync.service` and `backupload-sync.timer`, which sync every 5 minutes (`--sync-every 1m` changes that); see the output with `journalctl -u backupload-sync.service`.
 
 Without systemd (e.g. Alpine with OpenRC), `service install --print --init cron` prints the crontab line to add with `crontab -e`.
 

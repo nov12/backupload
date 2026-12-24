@@ -4,7 +4,7 @@
 
 `backupload-webui` 版本多出 `serve` 命令。启动后可以在浏览器里：
 
-- 查看每个任务的上次结果、上次运行和成功时间、待补传归档数量
+- 查看每个任务的上次结果、上次运行和成功时间、待补传的归档或文件数量
 - 查看单个任务的设置、上传目标、待补传归档（以及已经传到了哪些目标）、本地保留的归档
 - 运行某个任务或全部任务、只补传，实时查看输出，必要时中止
 - 查看 `global.log_file` 的最新内容（cron 和网页发起的运行都会写进去）
@@ -48,7 +48,7 @@ sudo backupload -c /etc/backupload/config.toml service install
 
 ## 与 cron 一起用
 
-网页上的「运行」在 `serve` 进程里执行，与 `backupload run` 使用同一个运行锁：cron 正在运行时，网页上的运行会在片刻后失败并说明锁被哪个进程持有，反之亦然，两者不会同时操作同一个待传目录和状态文件。网页同一时间只允许一个运行；运行记录保存在内存里（最近 10 次），重启 `serve` 后清空，完整记录看日志文件。
+网页上的「运行」在 `serve` 进程里执行，与 `backupload run` 使用同一个运行锁：cron 正在运行时，网页上的运行会在片刻后失败并说明锁被哪个进程持有，反之亦然，两者不会同时操作同一个待传目录和状态文件。[同步任务](configuration.zh-CN.md#同步任务)各有自己的锁：某个任务正在同步时，网页发起的运行会跳过它。网页同一时间只允许一个运行；运行记录保存在内存里（最近 10 次），重启 `serve` 后清空，完整记录看日志文件。
 
 `serve` 收到 SIGTERM / Ctrl-C 时会先中止正在进行的运行、保存状态再退出。
 
@@ -97,6 +97,6 @@ backup.example.com {
 sudo /opt/backupload/backupload -c /etc/backupload/config.toml service install
 ```
 
-使用 `backupload-webui` 安装包并设置了 `webui.username` / `webui.password_hash` 时，这条命令会把 Web 界面安装为开机启动、崩溃后自动重启的服务：systemd 上是 `backupload-webui.service`，OpenWrt 上是 `/etc/init.d/backupload`（procd）。同时还会安装每天的定时运行（`--no-schedule` 跳过，`--no-webui` 只安装定时运行）。`backupload service status` 查看两者状态，`--print` 只显示文件内容而不安装，`service uninstall` 删除它们。
+使用 `backupload-webui` 安装包并设置了 `webui.username` / `webui.password_hash` 时，这条命令会把 Web 界面安装为开机启动、崩溃后自动重启的服务：systemd 上是 `backupload-webui.service`，OpenWrt 上是 `/etc/init.d/backupload`（procd）。同时还会安装每天的定时运行，以及[同步任务](configuration.zh-CN.md#同步任务)的定时同步（`--no-schedule` 跳过，`--no-webui` 只安装定时运行）。`backupload service status` 查看两者状态，`--print` 只显示文件内容而不安装，`service uninstall` 删除它们。
 
 服务需要以能读取备份源、写入 `work_dir` 的用户运行（`--user`，默认 root）。要使用在线升级，该用户还需要能写程序所在目录，例如 `/opt/backupload/`；生成的单元文件不使用 `ProtectSystem=` 之类的只读沙箱，因为那会阻止升级。

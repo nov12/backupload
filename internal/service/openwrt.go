@@ -42,7 +42,7 @@ func (m *openWrt) Defaults(spec Spec) Spec {
 
 func (m *openWrt) Plan(spec Spec) Plan {
 	var plan Plan
-	if len(spec.Times) > 0 {
+	if spec.scheduled() {
 		plan.Files = append(plan.Files, File{Path: crontabPath(spec.User), Mode: 0o600, Crontab: true, Content: strings.Join(cronLines(spec), "\n") + "\n"})
 		plan.Commands = append(plan.Commands, []string{openWrtCron, "enable"}, []string{openWrtCron, "restart"})
 	}
@@ -81,14 +81,14 @@ func (m *openWrt) Install(spec Spec, force bool) ([]string, error) {
 	// Managed lines in other crontabs (e.g. after --user changed) and
 	// components spec leaves out are removed.
 	keep := ""
-	if len(spec.Times) > 0 {
+	if spec.scheduled() {
 		keep = crontabPath(spec.User)
 	}
 	removed, cronChanged, err := m.removeCronLines(keep)
 	if err != nil {
 		return removed, err
 	}
-	if cronChanged && len(spec.Times) == 0 { // otherwise the plan restarts cron
+	if cronChanged && !spec.scheduled() { // otherwise the plan restarts cron
 		if err := m.sys.run(openWrtCron, "restart"); err != nil {
 			return removed, err
 		}
@@ -205,27 +205,37 @@ func (m *openWrt) removeInitScript() ([]string, error) {
 
 func (m *openWrt) Status() ([]Component, error) {
 	run := Component{Name: ComponentRun, Path: crontabPath("")}
+	sync := Component{Name: ComponentSync, Path: crontabPath("")}
 	for _, path := range m.crontabs() {
 		data, _ := os.ReadFile(m.sys.path(path))
 		lines := managedLines(string(data))
 		if len(lines) == 0 {
 			continue
 		}
-		run.Path, run.Installed, run.Managed = path, true, true
+		_, enabledErr := m.sys.Run(openWrtCron, "enabled")
+		_, runningErr := m.sys.Run("pidof", "crond")
+		installed := func(c *Component, command string) {
+			c.Path, c.Installed, c.Managed, c.Command = path, true, true, command
+			c.Enabled, c.Active = enabledErr == nil, runningErr == nil
+			c.State = describe(c.Enabled, c.Active, "cron")
+		}
 		var times []string
 		for _, line := range lines {
 			fields := strings.Fields(line)
-			if len(fields) > 5 {
-				hour, minute := clock(fields[1] + ":" + fields[0])
-				times = append(times, fmt.Sprintf("%02d:%02d", hour, minute))
-				run.Command = strings.TrimSpace(strings.TrimSuffix(strings.Join(fields[5:], " "), cronMarker))
+			if len(fields) <= 5 {
+				continue
 			}
+			command := strings.TrimSpace(strings.TrimSuffix(strings.Join(fields[5:], " "), cronMarker))
+			if strings.Contains(command, " run --mode sync ") {
+				installed(&sync, command)
+				sync.Schedule = "cron " + strings.Join(fields[:5], " ")
+				continue
+			}
+			installed(&run, command)
+			hour, minute := clock(fields[1] + ":" + fields[0])
+			times = append(times, fmt.Sprintf("%02d:%02d", hour, minute))
+			run.Schedule = "daily at " + strings.Join(times, ", ")
 		}
-		run.Schedule = "daily at " + strings.Join(times, ", ")
-		_, enabledErr := m.sys.Run(openWrtCron, "enabled")
-		_, runningErr := m.sys.Run("pidof", "crond")
-		run.Enabled, run.Active = enabledErr == nil, runningErr == nil
-		run.State = describe(run.Enabled, run.Active, "cron")
 	}
 
 	web := Component{Name: ComponentWebUI, Path: openWrtInitScript}
@@ -240,7 +250,7 @@ func (m *openWrt) Status() ([]Component, error) {
 		web.Enabled, web.Active = enabledErr == nil, runningErr == nil
 		web.State = describe(web.Enabled, web.Active, "")
 	}
-	return []Component{run, web}, nil
+	return []Component{run, web, sync}, nil
 }
 
 func describe(enabled, active bool, what string) string {
