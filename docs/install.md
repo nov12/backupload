@@ -4,6 +4,8 @@
 
 backupload is one static binary: it needs no runtime, libraries or package manager. Pick the package for your device, put the binary somewhere that survives reboots and system updates, write a `config.toml` ([Configuration](configuration.md)) and schedule `backupload run`. In the commands below, replace `<version>` with the [latest release](https://github.com/nov12/backupload/releases/latest), e.g. `0.1.0`.
 
+If the machine runs Docker, you can skip all of this and use the [container image](docker.md).
+
 ## Pick a package
 
 Every release has two packages per platform, with the same backup features: `backupload_<version>_<platform>.tar.gz` (command line) and `backupload-webui_<version>_<platform>.tar.gz` (command line plus the [web UI](web-ui.md)). Each also contains a commented example `config.toml`.

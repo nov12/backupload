@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nov12/backupload/internal/container"
 )
 
 func TestCompare(t *testing.T) {
@@ -386,6 +388,13 @@ func TestCheckInstallable(t *testing.T) {
 	defer os.Chmod(dir, 0o755)
 	if err := CheckInstallable(exe); !errors.Is(err, ErrNotWritable) {
 		t.Fatalf("expected ErrNotWritable, got %v", err)
+	}
+}
+
+func TestCheckInstallableInContainer(t *testing.T) {
+	t.Setenv(container.EnvVar, "1")
+	if err := CheckInstallable(filepath.Join(t.TempDir(), "backupload")); !errors.Is(err, ErrContainer) {
+		t.Fatalf("expected ErrContainer, got %v", err)
 	}
 }
 

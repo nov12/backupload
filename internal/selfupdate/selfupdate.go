@@ -30,6 +30,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nov12/backupload/internal/container"
 )
 
 // DefaultRepo is the GitHub repository releases are fetched from.
@@ -63,6 +65,9 @@ var (
 	ErrNotWritable = errors.New("the directory of the executable is not writable")
 	// ErrExecutableGone reports that the running binary was deleted or replaced.
 	ErrExecutableGone = errors.New("the running executable no longer exists (deleted or replaced)")
+	// ErrContainer reports the container image, where an upgraded binary would
+	// be lost with the container.
+	ErrContainer = errors.New("this is the container image: upgrade by pulling the new image and recreating the container")
 	// ErrBusy reports that another process is upgrading the same binary.
 	ErrBusy = errors.New("another upgrade of this binary is in progress")
 )
@@ -294,6 +299,9 @@ func Executable() (string, error) {
 
 // CheckInstallable reports whether executable can be replaced in place.
 func CheckInstallable(executable string) error {
+	if container.Image() {
+		return ErrContainer
+	}
 	if !restartSupported {
 		return ErrUnsupported
 	}

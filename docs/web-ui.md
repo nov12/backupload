@@ -37,7 +37,7 @@ sudo backupload -c /etc/backupload/config.toml service install
 
 | Option | Description |
 |---|---|
-| `webui.listen` | Listen address, default `127.0.0.1:8080` (this machine only); `serve -l` overrides it |
+| `webui.listen` | Listen address, default `127.0.0.1:8080` (this machine only), in the [container image](docker.md#web-ui) `0.0.0.0:8080`; `serve -l` overrides it |
 | `webui.username` | Login name |
 | `webui.password_hash` / `password_hash_file` | The bcrypt hash from `hash-password`; `${ENV}` and `_file` work as for other secrets. Never put the plain password here |
 | `webui.session_ttl` | How long a login lasts, default `"12h"` |
@@ -70,6 +70,7 @@ Notes:
 
 - **The binary's directory must be writable by the user running `serve`** (the upgrade creates a file there and renames it). Otherwise the banner explains this and links to the download instead. When `serve` runs as a dedicated user, install the binary in a directory that user owns, e.g. `/opt/backupload/`. Read-only protections such as systemd's `ProtectSystem=strict` also block upgrades.
 - Linux and other Unix systems only.
+- Not in the [container image](docker.md#upgrading): the banner only reports the new release; pull the new image instead.
 - `api.github.com` and `github.com` must be reachable; set `HTTPS_PROXY` for `serve` if you need a proxy.
 - Set `check_update = false` for offline machines or if the web UI should not contact GitHub; it then neither checks nor shows anything.
 - Only the latest stable release on GitHub is offered (never pre-releases), and nothing is installed until someone clicks the button.

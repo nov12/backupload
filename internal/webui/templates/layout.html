@@ -88,7 +88,7 @@
   <div class="update-inner">
     <span class="update-text">{{th "update.available" .Latest .Current}}{{if .Blocked}}<span class="update-detail" title="{{.BlockedDetail}}">{{t "update.blocked" .Blocked}}</span>{{end}}</span>
     <span class="update-actions">
-      <a class="btn btn-sm btn-ghost" href="{{.ReleaseURL}}" target="_blank" rel="noopener noreferrer">{{if .Blocked}}{{t "update.download"}}{{else}}{{t "update.release_notes"}}{{end}} ↗</a>
+      <a class="btn btn-sm btn-ghost" href="{{.ReleaseURL}}" target="_blank" rel="noopener noreferrer">{{if .Download}}{{t "update.download"}}{{else}}{{t "update.release_notes"}}{{end}} ↗</a>
       {{- if not .Blocked}}
       <form method="post" action="/update" data-confirm="{{t "update.confirm" .Latest}}">
         <input type="hidden" name="csrf_token" value="{{$csrf}}"><input type="hidden" name="next" value="{{$path}}"><input type="hidden" name="version" value="{{.Latest}}">

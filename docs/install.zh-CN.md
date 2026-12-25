@@ -4,6 +4,8 @@
 
 backupload 只有一个静态编译的程序，不需要运行时、依赖库或包管理器。选好对应设备的安装包，把程序放在重启和系统升级后都还在的位置，写好 `config.toml`（见[配置说明](configuration.zh-CN.md)），再定时运行 `backupload run` 即可。下面命令中的 `<version>` 换成[最新版本](https://github.com/nov12/backupload/releases/latest)的版本号，例如 `0.1.0`。
 
+机器上有 Docker 的话，可以跳过这些步骤，直接使用[容器镜像](docker.zh-CN.md)。
+
 ## 选择安装包
 
 每个版本、每个平台都有两种安装包，备份功能相同：`backupload_<version>_<platform>.tar.gz`（命令行）和 `backupload-webui_<version>_<platform>.tar.gz`（命令行加 [Web 界面](web-ui.zh-CN.md)）。包里还带一份有中文注释的示例 `config.toml`。

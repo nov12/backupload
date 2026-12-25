@@ -8,6 +8,8 @@
 
 ### 新增
 
+- **Docker 镜像** `ghcr.io/nov12/backupload`（amd64、arm64、32 位 ARM、386、riscv64），带 Web 界面，不用下载安装。[Compose 示例](examples/docker)和[使用说明](docs/docker.zh-CN.md)涵盖挂载、定时、Web 界面和升级。容器内 `webui.listen` 默认 `0.0.0.0:8080`，升级方式是拉取新镜像。
+- `backupload daemon` 前台常驻，完成 `service install` 配置的那些事：每天运行（`--at`）、同步（`--sync-every`）和 Web 界面，用于容器等没有 systemd 或 cron 的环境。
 - **同步任务**：`mode = "sync"` 的任务不打包，每次运行逐个上传新增或内容有变化的文件，保留目录结构，也可以逐个加密（`a.jpg` → `a.jpg.age`），单独下载、单独解密。单向上传：在本地删除的文件，远端副本仍然保留。没写 `mode` 的任务和以前一样打包归档。每个同步任务有自己的运行锁和状态，频繁同步不会让归档任务因抢不到锁而失败，反之亦然。限制和注意事项见[配置说明](docs/configuration.zh-CN.md#同步任务)。
 - `run --mode sync` / `run --mode archive` 只运行某一种任务。对同步任务，`run -n` 列出将要上传的文件，`run -p` 只重试没传成功的文件。
 - 配置里有同步任务时，`service install` 还会每 5 分钟同步一次（systemd 定时器或 OpenWrt 的 cron），用 `--sync-every 1m` 修改间隔，`--sync-every 0` 关闭；`service status` 一并显示。加入第一个同步任务后请再执行一次 `service install`。

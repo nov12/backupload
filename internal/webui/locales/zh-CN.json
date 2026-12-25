@@ -157,6 +157,7 @@
 
   "update.available": "发现新版本 <strong>%s</strong>（当前 %s）",
   "update.blocked": "无法在线升级：%s",
+  "update.blocked.container": "当前运行的是容器镜像，请拉取新镜像并重建容器",
   "update.blocked.unsupported": "当前操作系统不支持在线升级",
   "update.blocked.not_writable": "程序所在目录不可写，请用有写权限的用户运行 serve，或手动下载替换",
   "update.blocked.no_asset": "这个版本没有适用于本机平台的安装包",

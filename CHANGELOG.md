@@ -8,6 +8,8 @@ What changed in each release, and what to do when upgrading.
 
 ### Added
 
+- **Docker image** `ghcr.io/nov12/backupload` (amd64, arm64, 32-bit ARM, 386, riscv64) with the web UI: nothing to download or install. A [Compose example](examples/docker) and a [guide](docs/docker.md) cover volumes, the schedule, the web UI and upgrading. In the container, `webui.listen` defaults to `0.0.0.0:8080`, and upgrading means pulling the new image.
+- `backupload daemon` stays in the foreground and does what `service install` sets up: the daily run (`--at`), syncs (`--sync-every`) and the web UI, for containers and other machines without systemd or cron.
 - **Sync tasks**: a task with `mode = "sync"` makes no archive. Every run uploads the files that are new or whose content changed, one by one, keeping the directory structure, and can encrypt each on its own (`a.jpg` → `a.jpg.age`), so files can be fetched and decrypted one at a time. It is one-way: files deleted locally stay on the target. Tasks without `mode` make archives as before. Every sync task has its own run lock and state, so frequent syncs never make an archive run fail for want of the lock, or the other way round. See [Configuration](docs/configuration.md#sync-tasks) for limits and what to watch out for.
 - `run --mode sync` / `run --mode archive` runs only tasks of that kind. For sync tasks, `run -n` lists what would be uploaded and `run -p` only retries files that could not be uploaded.
 - When the config has sync tasks, `service install` also syncs every 5 minutes (systemd timer, or cron on OpenWrt); change that with `--sync-every 1m`, turn it off with `--sync-every 0`. `service status` shows it too. Run `service install` again after adding the first sync task.

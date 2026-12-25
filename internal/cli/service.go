@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nov12/backupload/internal/config"
+	"github.com/nov12/backupload/internal/container"
 	"github.com/nov12/backupload/internal/service"
 )
 
@@ -191,6 +192,9 @@ func (app *App) runServiceInstall(configPath string, o serviceInstallOptions) er
 
 	manager, err := service.New(o.manager, host.sys)
 	if errors.Is(err, service.ErrNoManager) {
+		if container.Image() {
+			return errors.New("the container needs no service: its default command, backupload daemon, does the scheduled runs and serves the web UI")
+		}
 		return fmt.Errorf("%w; use --print --init cron to see what to set up by hand", err)
 	}
 	if err != nil {

@@ -26,6 +26,7 @@ type App struct {
 	// Hooks for tests; nil means the real thing.
 	services *serviceHost
 	updates  updateSource
+	daemons  *daemonHost
 }
 
 // NewApp creates a new CLI application instance.
@@ -74,6 +75,7 @@ func commands() []*command {
 		statusCommand(),
 		decryptCommand(),
 		serviceCommand(),
+		daemonCommand(),
 		upgradeCommand(),
 		serveCommand(),
 		hashPasswordCommand(),
