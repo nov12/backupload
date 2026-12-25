@@ -157,6 +157,7 @@
 
   "update.available": "New version <strong>%s</strong> is available (current: %s)",
   "update.blocked": "Cannot upgrade in place: %s",
+  "update.blocked.container": "this is the container image; pull the new image and recreate the container",
   "update.blocked.unsupported": "in-place upgrades are not supported on this operating system",
   "update.blocked.not_writable": "the program's directory is not writable; run serve as a user who can write to it, or download and replace the file by hand",
   "update.blocked.no_asset": "this release has no package for this platform",

@@ -1,0 +1,43 @@
+# Docker 中运行 backupload 的示例：放在 compose.yaml 旁边的 ./config/ 目录里。
+# 这里写的都是容器内的路径。全部选项见 https://github.com/nov12/backupload/blob/main/config.toml
+
+[global]
+# 相对路径相对于 /config，即宿主机上的 ./config/data/。Web 界面的日志页显示这个文件的末尾
+log_file = "./data/backupload.log"
+archive_format = "tar.zst"
+filename_template = "{task}_{date}_{time}.{ext}"
+# 内容没有变化就不重复上传
+skip_upload_if_unchanged = true
+
+[storage.nas]
+type = "webdav" # 或 ftp / s3 / local / nfs / smb
+endpoint = "https://dav.example.com/remote.php/dav/files/me/"
+username = "me"
+password = "${NAS_PASSWORD}" # 从环境变量读取，见 compose.yaml
+
+# 归档任务：每次运行打包成一个文件
+[[tasks]]
+name = "documents"
+sources = ["/source/documents"]
+exclude = ["*.tmp", ".DS_Store", "**/node_modules"]
+
+[[tasks.targets]]
+storage = "nas"
+remote_path = "/backup/{hostname}/documents/"
+
+# 同步任务：逐个上传新增和修改的文件，保留目录结构
+# /source/photos/2026/a.jpg → /backup/<主机名>/photos/2026/a.jpg
+# [[tasks]]
+# name = "photos"
+# mode = "sync"
+# sources = ["/source/photos"]
+#
+# [[tasks.targets]]
+# storage = "nas"
+# remote_path = "/backup/{hostname}/"
+
+# Web 界面：两项都设置后启动。密码哈希用下面的命令生成：
+#   docker compose run --rm backupload hash-password
+# [webui]
+# username = "admin"
+# password_hash = "$2a$10$..."

@@ -178,10 +178,16 @@ func (u *updater) check(ctx context.Context) error {
 	return nil
 }
 
+// blockedContainer explains the container image, where there is nothing to
+// download by hand either.
+const blockedContainer = "update.blocked.container"
+
 // blockedReasonKey is the translation key explaining err, or "" when the
 // error has no translation and is shown as is.
 func blockedReasonKey(err error) string {
 	switch {
+	case errors.Is(err, selfupdate.ErrContainer):
+		return blockedContainer
 	case errors.Is(err, selfupdate.ErrUnsupported):
 		return "update.blocked.unsupported"
 	case errors.Is(err, selfupdate.ErrNotWritable):
@@ -305,6 +311,7 @@ type updateView struct {
 	ReleaseURL    string
 	Blocked       string // translated reason the upgrade cannot run in place
 	BlockedDetail string
+	Download      bool // blocked, but the release's package can replace the binary by hand
 	Phase         string
 	Target        string
 	ProgressText  string
@@ -328,6 +335,7 @@ func (u *updater) view(loc *locale) updateView {
 		Phase: u.publicPhase(), Target: u.target, ProgressText: u.progressText(loc), Error: u.installErr,
 		CheckedAt: u.checkedAt, CheckErr: u.checkErr,
 	}
+	v.Download = v.Blocked != "" && u.blockedKey != blockedContainer
 	if release := u.newer(); release != nil {
 		v.Latest, v.ReleaseURL = release.TagName, releaseURL(release.TagName)
 	}

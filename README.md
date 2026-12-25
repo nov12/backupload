@@ -42,7 +42,9 @@
 
 ## Install
 
-Download an archive from [Releases](https://github.com/nov12/backupload/releases/latest) and extract the `backupload` binary. Each release has two flavours with identical backup features:
+**Docker**: nothing to download or install. The image `ghcr.io/nov12/backupload` runs the daily backup, the frequent syncs and the web UI in one container; start from the [Compose example](docs/docker.md#quick-start-with-compose).
+
+**Packages**: download an archive from [Releases](https://github.com/nov12/backupload/releases/latest) and extract the `backupload` binary. Each release has two flavours with identical backup features:
 
 | Archive | Contains | Size (x86_64 / MIPS) |
 |---|---|---|
@@ -139,6 +141,7 @@ It shows every task's last result and the archives waiting for upload, runs task
 | `run [task...]` | Run all enabled tasks, or only the named ones. `-n` dry run, `-p` only re-upload pending archives, `--mode sync` only sync tasks, `--fail-fast` stop at the first failure, `-v` debug log. Flags may follow the task names |
 | `status [-f json] [--max-age 26h] [task...]` | Last result, last success and pending archives or files of every task; exit code 1 when something needs attention |
 | `decrypt [-o out] [-i key.txt] <file>` | Decrypt an `.enc` (OpenSSL) or `.age` archive or synced file; the password comes from `--password-file`, `--task <name>` (the config file) or a prompt |
+| `daemon` | Stay in the foreground and do the daily run and frequent syncs itself, plus the web UI (webui flavour); for [containers](docs/docker.md) and other machines without systemd or cron. `--at 03:30`, `--sync-every 5m`, `--no-webui`, `--no-schedule` |
 | `service install\|uninstall\|status` | Daily run via systemd timer or OpenWrt cron, sync tasks every 5 minutes, plus the web UI at boot (webui flavour); `--at 03:30`, `--sync-every 5m`, `--print` |
 | `upgrade [--check]` | Replace this binary with the latest release after verifying it against `checksums.txt` |
 | `serve [-l host:port]` | Start the web UI (webui flavour) |
@@ -152,6 +155,7 @@ Global flag: `-c, --config <path>` (default `./config.toml`). `backupload help <
 ## Documentation
 
 - [Install guide](docs/install.md): routers, NAS, servers and Raspberry Pi, step by step
+- [Docker](docs/docker.md): the container image, Compose example, volumes, schedule, web UI, upgrading
 - [Configuration](docs/configuration.md): every option, sync tasks, file name templates, secrets, timeouts, retention, change detection, encryption
 - [Web UI](docs/web-ui.md): setup, security, reverse proxy, systemd, in-place upgrades
 - [Development](docs/development.md): building, project layout, release process

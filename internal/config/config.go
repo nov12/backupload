@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nov12/backupload/internal/container"
+
 	"github.com/BurntSushi/toml"
 )
 
@@ -136,7 +138,11 @@ type Storage struct {
 
 // Web UI defaults.
 const (
-	DefaultWebUIListen     = "127.0.0.1:8080"
+	DefaultWebUIListen = "127.0.0.1:8080"
+	// ContainerWebUIListen is the default in the container image: loopback
+	// inside a container cannot be published, so the host decides who
+	// reaches the port.
+	ContainerWebUIListen   = "0.0.0.0:8080"
 	DefaultWebUISessionTTL = 12 * time.Hour
 )
 
@@ -413,6 +419,9 @@ func applyDefaults(cfg *Config) {
 
 	if strings.TrimSpace(cfg.WebUI.Listen) == "" {
 		cfg.WebUI.Listen = DefaultWebUIListen
+		if container.Image() {
+			cfg.WebUI.Listen = ContainerWebUIListen
+		}
 	}
 	setDuration(&cfg.WebUI.SessionTTL, DefaultWebUISessionTTL)
 

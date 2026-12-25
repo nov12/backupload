@@ -15,6 +15,9 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/nov12/backupload/
 
 # 交叉编译，例如 OpenWRT MT7621
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o backupload .
+
+# 容器镜像（Web 界面版本）
+docker build -t backupload .
 ```
 
 Web 界面的代码和资源（`internal/webui`）只在 `-tags webui` 时编译进去，命令行版不包含它们。`internal/selfupdate` 两种构建都有：Web 界面和 `backupload upgrade` 都用它。
@@ -49,9 +52,11 @@ Web 界面的所有可见文案都在 `internal/webui/locales/en.json` 和 `zh-C
 ```text
 .
 ├── .github/
-│   ├── scripts/            # CI：安装 UPX、检查 MIPS 版本已压缩、判断与发布 Release
-│   └── workflows/ci.yml    # 检查每次推送和 PR；main 上有新版本号时发布
+│   ├── scripts/            # CI：安装 UPX、检查 MIPS 版本已压缩、判断与发布 Release、试运行容器镜像
+│   └── workflows/ci.yml    # 检查每次推送和 PR；main 上有新版本号时发布安装包和容器镜像
 ├── .goreleaser.yaml        # 发布平台、编译参数与打包规则
+├── Dockerfile              # 容器镜像（Web 界面版本），为每个镜像平台交叉编译
+├── examples/docker/        # Compose 示例；docker_test.go 保证它一直可用
 ├── assets/icon/            # 图标源文件（SVG 与各尺寸 PNG）
 ├── CHANGELOG.md            # 各版本的变化（英文；中文为 CHANGELOG.zh-CN.md）
 ├── docs/                   # 文档（安装指南、配置、Web 界面）与截图
@@ -60,6 +65,7 @@ Web 界面的所有可见文案都在 `internal/webui/locales/en.json` 和 `zh-C
 ├── tools/release/          # 更新日志检查、升级版本号、生成 Release 说明（不属于程序本身）
 └── internal/
     ├── cli/                # 命令、参数与帮助；serve.go 仅 webui 构建，serve_stub.go 为其余构建
+    ├── container/          # 判断是否运行在容器镜像中
     ├── config/             # TOML 解析、默认值、密钥读取、校验、模板；paths.go 解析相对路径
     ├── runner/             # 执行链：收集 → 打包 → 哈希 → 加密 → 上传 → 保留；运行锁、状态文件、
     │                       # 上传目标检查（validate --remote）与解密；sync.go 为 mode = "sync" 逐个上传文件，
@@ -101,6 +107,8 @@ fix(runner): 修复补传时重复上传已成功的目标
 3. 这次推送的 CI 发现 `vX.Y.Z` 还没有 Release，检查通过后给提交打 tag，用 [GoReleaser](https://goreleaser.com/) 构建两种版本的全部平台（并确认 MIPS 版本已经 UPX 压缩），然后发布 GitHub Release，附上安装包和 `checksums.txt`。
 
 Release 说明由 `go run ./tools/release notes vX.Y.Z` 生成，不需要手写：两份更新日志中该版本的章节、上次发布以来按类型分组的提交、Go 版本和依赖变化，以及完整变更和 README 安装一节的链接。不发布的 CI 运行会在 build 任务的摘要页显示一份预览。
+
+发布之后，CI 构建[容器镜像](docker.zh-CN.md)，实际运行一遍（`.github/scripts/docker-smoke.sh`，每次推送和 PR 也会运行），再以 `X.Y.Z`、`X.Y` 和 `latest` 标签推送到 `ghcr.io/<仓库>`。只有这一步失败时，用 “Re-run failed jobs” 重试。GitHub 新建的包默认是私有的：第一次推送后需要到包的设置页改为公开（只需一次），否则 `docker pull` 会要求登录。
 
 带 `-rc.1` 等后缀的版本发布为预发布版，不会推送给在线升级。手动推送 tag `vX.Y.Z`，或在 Actions 页面对 `main` 手动运行工作流，效果相同；后者可用于重试失败的发布。
 

@@ -1,0 +1,39 @@
+# 用 Docker Compose 运行 backupload。说明见 docs/docker.zh-CN.md（英文：docs/docker.md）
+#
+#   mkdir -p backupload/config && cd backupload
+#   # 本文件和 .env（由 .env.example 复制）放在这里，config.toml 放进 config/
+#   docker compose run --rm backupload validate --remote
+#   docker compose up -d && docker compose logs -f
+services:
+  backupload:
+    image: ghcr.io/nov12/backupload:latest
+    container_name: backupload
+    # 文件名和远端路径里的 {hostname}。不设置的话是随机 ID，每次重建容器都会变
+    hostname: my-server
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai # 定时时间和文件名中日期使用的时区
+      NAS_PASSWORD: ${NAS_PASSWORD:?set it in .env}
+    # 每天 03:30 备份；有 mode = "sync" 的任务时另外每 5 分钟同步一次。
+    # 加 "--sync-every", "1h" 可修改间隔，"--no-webui" 不启动 Web 界面
+    command: ["daemon", "--at", "03:30"]
+    volumes:
+      # config.toml，以及 backupload 保存的状态、待传归档和日志
+      - ./config:/config
+      # 要备份的内容，只读挂载。config.toml 里写右边的容器内路径
+      - /home/me/Documents:/source/documents:ro
+      - /home/me/Pictures:/source/photos:ro
+      # 使用 local / nfs / smb 类型的存储时，目标目录也要挂载进来：
+      # - /mnt/backup-disk:/target
+    ports:
+      # Web 界面，只允许本机访问；配置了 [webui] 后才启动
+      - "127.0.0.1:8080:8080"
+    # 停止容器时，留给正在运行的备份保存状态的时间
+    stop_grace_period: 1m
+    # 不想用 root 运行时改为自己的用户，需要能读取备份源并写入 ./config：
+    # user: "1000:1000"
+    # 备份失败或超时未成功时，把容器标记为不健康：
+    # healthcheck:
+    #   test: ["CMD", "backupload", "status", "--max-age", "26h"]
+    #   interval: 1h
+    #   start_period: 26h

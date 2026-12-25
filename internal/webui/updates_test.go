@@ -191,6 +191,17 @@ func TestBlockedUpgradeExplainsWhy(t *testing.T) {
 	}
 }
 
+// The container image is upgraded by pulling a new one: nothing to download.
+func TestContainerImageIsNotUpgradedInPlace(t *testing.T) {
+	ts := newTestServer(t, "")
+	withUpdates(t, ts, &fakeSource{release: release("v0.2.0"), blocked: selfupdate.ErrContainer})
+	ts.login()
+	_, body := ts.get("/")
+	if !strings.Contains(body, "pull the new image") || !strings.Contains(body, "Release notes ↗") || strings.Contains(body, "Download ↗") || strings.Contains(body, `action="/update"`) {
+		t.Fatal("in a container the banner must say to pull the image, without download link or upgrade button")
+	}
+}
+
 func TestUpgradeInstallsAndRequestsRestart(t *testing.T) {
 	ts := newTestServer(t, "")
 	gate := make(chan struct{})

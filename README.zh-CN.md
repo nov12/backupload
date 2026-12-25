@@ -42,7 +42,9 @@
 
 ## 安装
 
-从 [Releases](https://github.com/nov12/backupload/releases/latest) 下载压缩包，解压得到 `backupload`。每个版本有两种包，备份功能完全相同：
+**Docker**：不用下载安装。镜像 `ghcr.io/nov12/backupload` 一个容器就能完成每天的备份、频繁的同步和 Web 界面；从 [Compose 示例](docs/docker.zh-CN.md#用-compose-快速开始)开始即可。
+
+**安装包**：从 [Releases](https://github.com/nov12/backupload/releases/latest) 下载压缩包，解压得到 `backupload`。每个版本有两种包，备份功能完全相同：
 
 | 压缩包 | 内容 | 大小（x86_64 / MIPS） |
 |---|---|---|
@@ -139,6 +141,7 @@ password_hash = "$2a$10$..."
 | `run [任务...]` | 运行所有已启用的任务，或只运行指定的任务。`-n` 干跑，`-p` 只补传待传归档，`--mode sync` 只运行同步任务，`--fail-fast` 遇到失败立即停止，`-v` 调试日志。参数可以写在任务名后面 |
 | `status [-f json] [--max-age 26h] [任务...]` | 每个任务的上次结果、上次成功时间和待补传的归档或文件；有需要处理的问题时退出码为 1 |
 | `decrypt [-o 输出] [-i key.txt] <文件>` | 解密 `.enc`（OpenSSL）或 `.age` 格式的归档或同步文件；密码来自 `--password-file`、`--task <任务名>`（读配置文件）或交互输入 |
+| `daemon` | 前台常驻，自己按时运行每天的备份和频繁的同步，并启动 Web 界面（webui 版本）；用于[容器](docs/docker.zh-CN.md)等没有 systemd 或 cron 的环境。`--at 03:30`、`--sync-every 5m`、`--no-webui`、`--no-schedule` |
 | `service install\|uninstall\|status` | 通过 systemd 定时器或 OpenWrt 的 cron 每天运行，每 5 分钟运行一次同步任务，并开机启动 Web 界面（webui 版本）；`--at 03:30`、`--sync-every 5m`、`--print` |
 | `upgrade [--check]` | 下载最新版本，按 `checksums.txt` 校验后替换当前程序 |
 | `serve [-l host:port]` | 启动 Web 界面（webui 版本） |
@@ -153,6 +156,7 @@ password_hash = "$2a$10$..."
 
 - [安装指南](docs/install.zh-CN.md)：路由器、NAS、服务器和树莓派的分步说明
 - [配置说明](docs/configuration.zh-CN.md)：全部配置项、同步任务、文件名模板、密码与密钥、超时、保留策略、未变化判断、加密
+- [Docker](docs/docker.zh-CN.md)：容器镜像、Compose 示例、挂载、定时、Web 界面、升级
 - [Web 界面](docs/web-ui.zh-CN.md)：启用、安全、反向代理、systemd、在线升级
 - [开发说明](docs/development.zh-CN.md)：构建、目录结构、发布流程
 - [更新日志](CHANGELOG.zh-CN.md)：每个版本的变化

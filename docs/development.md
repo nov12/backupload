@@ -15,6 +15,9 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X github.com/nov12/backupload/
 
 # Cross-compiling, e.g. for OpenWRT on MT7621
 CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -trimpath -ldflags "-s -w" -o backupload .
+
+# Container image (web UI flavour)
+docker build -t backupload .
 ```
 
 The web UI code and assets (`internal/webui`) are only compiled in with `-tags webui`; the CLI build contains none of it. `internal/selfupdate` is in both builds: the web UI and `backupload upgrade` use it.
@@ -49,9 +52,12 @@ Every visible text of the web UI lives in `internal/webui/locales/en.json` and `
 ```text
 .
 ├── .github/
-│   ├── scripts/            # CI helpers: install UPX, check the MIPS builds are compressed, plan and publish releases
-│   └── workflows/ci.yml    # checks every push and PR; publishes new versions from main
+│   ├── scripts/            # CI helpers: install UPX, check the MIPS builds are compressed, plan and publish releases,
+│   │                       # try out the container image
+│   └── workflows/ci.yml    # checks every push and PR; publishes new versions and the container image from main
 ├── .goreleaser.yaml        # release platforms, build flags and archives
+├── Dockerfile              # container image (web UI flavour), cross-compiled for every image platform
+├── examples/docker/        # Compose example; docker_test.go keeps it valid
 ├── assets/icon/            # icon sources (SVG and PNG sizes)
 ├── CHANGELOG.md            # changes per release (English; CHANGELOG.zh-CN.md in Chinese)
 ├── docs/                   # documentation (install guides, configuration, web UI) and screenshots
@@ -60,6 +66,7 @@ Every visible text of the web UI lives in `internal/webui/locales/en.json` and `
 ├── tools/release/          # changelog checks, version bumps and release notes (not part of the program)
 └── internal/
     ├── cli/                # commands, flags and help; serve.go is webui-only, serve_stub.go for other builds
+    ├── container/          # tells whether this is the container image
     ├── config/             # TOML parsing, defaults, secrets, validation, templates; paths.go resolves relative paths
     ├── runner/             # pipeline: collect → archive → hash → encrypt → upload → retention; run lock, state file,
     │                       # target checks (validate --remote) and decryption; sync.go uploads file by file for
@@ -101,6 +108,8 @@ Add every user-facing change to `## [Unreleased]` in **both** [`CHANGELOG.md`](.
 3. The CI run of that push sees that `vX.Y.Z` has no release yet. After the checks pass, it tags the commit, builds both flavours for all platforms with [GoReleaser](https://goreleaser.com/) (and checks that the MIPS builds are UPX-compressed), and publishes the GitHub Release with the packages and `checksums.txt`.
 
 The notes come from `go run ./tools/release notes vX.Y.Z`, never by hand: the version's section of each changelog, the commits since the previous release grouped by type, the Go version and dependency changes, and links to the full changes and to the install section of the README. Every CI run that does not release shows a preview in the summary of its build job.
+
+After the release, CI builds the [container image](docker.md), runs it once (`.github/scripts/docker-smoke.sh`, which also runs on every push and PR) and pushes it to `ghcr.io/<repository>` with the tags `X.Y.Z`, `X.Y` and `latest`. If only that job fails, use "Re-run failed jobs". GitHub creates a new package as private: after the first push, make it public once in the package's settings, or `docker pull` asks for a login.
 
 Versions with a suffix such as `-rc.1` become pre-releases, which in-place upgrades never offer. Pushing a tag `vX.Y.Z` by hand, or running the workflow on `main` from the Actions page, releases the same way; use the latter to retry a failed release.
 

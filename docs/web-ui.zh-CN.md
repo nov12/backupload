@@ -37,7 +37,7 @@ sudo backupload -c /etc/backupload/config.toml service install
 
 | 配置项 | 说明 |
 |---|---|
-| `webui.listen` | 监听地址，默认 `127.0.0.1:8080`（只允许本机访问）；也可以用 `serve -l` 临时指定 |
+| `webui.listen` | 监听地址，默认 `127.0.0.1:8080`（只允许本机访问），[容器镜像](docker.zh-CN.md#web-界面)里默认 `0.0.0.0:8080`；也可以用 `serve -l` 临时指定 |
 | `webui.username` | 登录用户名 |
 | `webui.password_hash` / `password_hash_file` | `hash-password` 生成的 bcrypt 哈希，同样支持 `${ENV}` 和 `_file` 写法；不要写明文密码 |
 | `webui.session_ttl` | 登录有效期，默认 `"12h"` |
@@ -70,6 +70,7 @@ sudo backupload -c /etc/backupload/config.toml service install
 
 - **程序所在目录必须对运行 `serve` 的用户可写**（替换需要在同一目录创建文件并改名）。不可写时横幅会说明原因并给出下载链接，需要手动替换。以专用用户运行时，可以把程序放在该用户拥有的目录，如 `/opt/backupload/`。systemd 的 `ProtectSystem=strict` 等只读保护也会阻止升级。
 - 只支持 Linux 等类 Unix 系统。
+- [容器镜像](docker.zh-CN.md#升级)中不支持：横幅只提示有新版本，请改为拉取新镜像。
 - 需要能访问 `api.github.com` 和 `github.com`；需要代理时为 `serve` 设置环境变量 `HTTPS_PROXY`。
 - 离线环境或不希望访问 GitHub 时，设置 `check_update = false`，页面不再检查和提示。
 - 升级到哪个版本只由 GitHub 上的最新正式版决定（不含预发布版）；不会自动安装，必须有人点按钮。

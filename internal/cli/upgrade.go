@@ -105,6 +105,9 @@ func (app *App) runUpgrade(check bool) error {
 		if errors.Is(err, selfupdate.ErrNotWritable) {
 			return fmt.Errorf("%w; run upgrade as a user who can write %s (e.g. with sudo)", err, filepath.Dir(executable))
 		}
+		if errors.Is(err, selfupdate.ErrContainer) {
+			return fmt.Errorf("%w (release notes: %s)", err, notes)
+		}
 		return fmt.Errorf("cannot upgrade in place: %w; download %s by hand", err, notes)
 	}
 

@@ -3,7 +3,7 @@ name: ci
 # 每次推送、PR 只产生这一个工作流运行：
 # - 检查：格式、更新日志、vet、带 -race 的测试，以及全平台构建；
 # - 发布：推送到 main（或推送 tag、在 Actions 页面对 main 手动运行）时，若 internal/cli/app.go 中的版本号
-#   还没有 GitHub Release，就在检查通过后打 tag、构建全部平台、生成说明并发布。
+#   还没有 GitHub Release，就在检查通过后打 tag、构建全部平台、生成说明并发布，再把容器镜像推送到 ghcr.io。
 #   所以发布新版本只需要 go run ./tools/release bump X.Y.Z，提交并合并到 main。
 on:
   push:
@@ -14,6 +14,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # 容器镜像的架构
+  IMAGE_PLATFORMS: linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6,linux/386,linux/riscv64
 
 jobs:
   # 是否需要发布（PR 不发布）
@@ -111,6 +115,31 @@ jobs:
       - name: 预览 Release 说明
         run: go run ./tools/release notes "v$(go run ./tools/release version)" -repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
 
+  # 不发布时，构建容器镜像并实际运行一遍；发布时由 image 构建
+  image-check:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result != 'failure' && needs.plan.outputs.release != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: backupload:test
+
+      - name: 运行镜像
+        run: bash .github/scripts/docker-smoke.sh backupload:test
+
+      # 只确认每个架构都能构建，不保存结果
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ env.IMAGE_PLATFORMS }}
+
   release:
     needs: [plan, test]
     if: needs.plan.outputs.release == 'true'
@@ -159,3 +188,56 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: bash .github/scripts/publish-release.sh "$TAG" "$RUNNER_TEMP/notes.md"
+
+  # GitHub Release 发布成功后推送容器镜像 ghcr.io/<仓库>，标签 X.Y.Z、X.Y 和 latest（预发布版只有完整版本号）。
+  # 失败时在 Actions 页面用 "Re-run failed jobs" 重试
+  image:
+    needs: [plan, release]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: image
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}},value=${{ needs.plan.outputs.tag }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.plan.outputs.tag }}
+
+      # 推送前先实际运行一遍
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: backupload:test
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+
+      - name: 运行镜像
+        run: bash .github/scripts/docker-smoke.sh backupload:test
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ env.IMAGE_PLATFORMS }}
+          push: true
+          build-args: VERSION=${{ steps.meta.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

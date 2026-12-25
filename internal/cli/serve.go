@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/nov12/backupload/internal/config"
+	"github.com/nov12/backupload/internal/container"
 	"github.com/nov12/backupload/internal/selfupdate"
 	"github.com/nov12/backupload/internal/webui"
 )
@@ -78,7 +79,13 @@ func (app *App) runServe(configPath, listen string) error {
 	if err := settings.ServeError(); err != nil {
 		return fmt.Errorf("cannot start the web UI: %w", err)
 	}
-	if !settings.TLSEnabled() && !isLoopbackListen(settings.Listen) {
+	switch {
+	case settings.TLSEnabled() || isLoopbackListen(settings.Listen):
+	case container.Image():
+		// Loopback would not be reachable from outside the container.
+		_, _ = fmt.Fprintln(app.stderr, "[INFO] web UI serves plain HTTP inside the container: publish its port on 127.0.0.1 of the host "+
+			"(e.g. -p 127.0.0.1:8080:8080), behind an HTTPS reverse proxy, or set webui.tls_cert_file / webui.tls_key_file")
+	default:
 		_, _ = fmt.Fprintf(app.stderr, "[WARN] web UI listens on %s over plain HTTP: passwords and session cookies can be sniffed on the network. "+
 			"Prefer 127.0.0.1 behind an HTTPS reverse proxy, or set webui.tls_cert_file / webui.tls_key_file\n", settings.Listen)
 	}

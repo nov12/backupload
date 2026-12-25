@@ -1,0 +1,8 @@
+# 只把构建需要的文件放进构建上下文，避免把本机的备份数据和密码带进去
+*
+!go.mod
+!go.sum
+!main.go
+!config.toml
+!LICENSE
+!internal

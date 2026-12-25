@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/nov12/backupload/internal/container"
 )
 
 func initCommand() *command {
@@ -64,12 +66,16 @@ func (app *App) runInit(path string, force bool) error {
 	if path != defaultConfigPath {
 		command += " -c " + quote(absolute)
 	}
+	schedule := command + " service install   (scheduled runs; as root)"
+	if container.Image() {
+		schedule = "Start the container: its default command, backupload daemon, does the scheduled runs."
+	}
 	_, err = fmt.Fprintf(app.stdout, `Wrote an example configuration to %s
 Next:
   1. Edit it: storages, tasks and sources (every option is explained in the file).
   2. %s validate --remote
   3. %s run --dry-run
-  4. %s service install   (scheduled runs; as root)
-`, absolute, command, command, command)
+  4. %s
+`, absolute, command, command, schedule)
 	return err
 }
