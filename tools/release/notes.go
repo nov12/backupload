@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 )
@@ -46,7 +47,8 @@ func buildNotes(opts notesOptions) (string, error) {
 
 	var b strings.Builder
 	for _, s := range sections {
-		b.WriteString(strings.Join(s.section.body, "\n") + "\n\n---\n\n")
+		body := absoluteLinks(strings.Join(s.section.body, "\n"), opts.repo, opts.tag, s.lang.changelog)
+		b.WriteString(body + "\n\n---\n\n")
 	}
 	b.WriteString(commitList(commits, opts.repo))
 
@@ -69,6 +71,25 @@ func buildNotes(opts notesOptions) (string, error) {
 	readme := opts.repo + "/blob/" + opts.tag + "/README"
 	fmt.Fprintf(&b, "\n**Full changes**: %s · **Which package?** [Install](%s.md#install) · [安装](%s.zh-CN.md#安装)\n", compare, readme, readme)
 	return b.String(), nil
+}
+
+// linkTarget matches the target of a Markdown link.
+var linkTarget = regexp.MustCompile(`\]\(([^()\s]+)\)`)
+
+// absoluteLinks points the relative links of a changelog section at the
+// files of the release: a release page does not resolve them.
+func absoluteLinks(text, repo, tag, changelog string) string {
+	return linkTarget.ReplaceAllStringFunc(text, func(link string) string {
+		target := linkTarget.FindStringSubmatch(link)[1]
+		switch {
+		case strings.Contains(target, "://"), strings.HasPrefix(target, "mailto:"):
+			return link
+		case strings.HasPrefix(target, "#"):
+			target = changelog + target
+		}
+		target = strings.TrimPrefix(strings.TrimPrefix(target, "./"), "/")
+		return "](" + repo + "/blob/" + tag + "/" + target + ")"
+	})
 }
 
 // commitList groups the commits of the release by type.

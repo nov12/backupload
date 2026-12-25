@@ -107,7 +107,7 @@ Add every user-facing change to `## [Unreleased]` in **both** [`CHANGELOG.md`](.
 2. Commit (`chore(release): vX.Y.Z`) and merge to `main`.
 3. The CI run of that push sees that `vX.Y.Z` has no release yet. After the checks pass, it tags the commit, builds both flavours for all platforms with [GoReleaser](https://goreleaser.com/) (and checks that the MIPS builds are UPX-compressed), and publishes the GitHub Release with the packages and `checksums.txt`.
 
-The notes come from `go run ./tools/release notes vX.Y.Z`, never by hand: the version's section of each changelog, the commits since the previous release grouped by type, the Go version and dependency changes, and links to the full changes and to the install section of the README. Every CI run that does not release shows a preview in the summary of its build job.
+The notes come from `go run ./tools/release notes vX.Y.Z`, never by hand: the version's section of each changelog, the commits since the previous release grouped by type, the Go version and dependency changes, and links to the full changes and to the install section of the README. Relative links in the changelogs are turned into links to the files of that release. Every CI run that does not release shows a preview in the summary of its build job.
 
 After the release, CI builds the [container image](docker.md), runs it once (`.github/scripts/docker-smoke.sh`, which also runs on every push and PR) and pushes it to `ghcr.io/<repository>` with the tags `X.Y.Z`, `X.Y` and `latest`. If only that job fails, use "Re-run failed jobs". GitHub creates a new package as private: after the first push, make it public once in the package's settings, or `docker pull` asks for a login.
 

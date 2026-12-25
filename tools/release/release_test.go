@@ -229,6 +229,22 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestAbsoluteLinks(t *testing.T) {
+	const base = "https://example.com/r/blob/v1.0.0/"
+	for in, want := range map[string]string{
+		"[a](docs/a.md#b)":                   "[a](" + base + "docs/a.md#b)",
+		"[a](./examples/docker), [b](/c.md)": "[a](" + base + "examples/docker), [b](" + base + "c.md)",
+		"[a](#v090---2026-01-01)":            "[a](" + base + "CHANGELOG.md#v090---2026-01-01)",
+		"[a](https://example.org/x)":         "[a](https://example.org/x)",
+		"[a](mailto:x@example.org)":          "[a](mailto:x@example.org)",
+		"`sources[0](x y)` and (see docs)":   "`sources[0](x y)` and (see docs)",
+	} {
+		if got := absoluteLinks(in, "https://example.com/r", "v1.0.0", "CHANGELOG.md"); got != want {
+			t.Errorf("absoluteLinks(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestParseGoMod(t *testing.T) {
 	mod := parseGoMod("module x\n\ngo 1.26.2\n\ntoolchain go1.26.4\n\nrequire example.com/one v1.0.0\n\nrequire (\n\texample.com/two v2.0.0\n\texample.com/three v0.3.0 // indirect\n)\n")
 	if mod.goVersion != "1.26.2" || mod.toolchain != "go1.26.4" || len(mod.requires) != 3 ||
@@ -426,7 +442,7 @@ func TestNotes(t *testing.T) {
 	commitAll(t, "Update something")
 	write(t, map[string]string{"go.mod": "module x\n\ngo 1.26.4\n\nrequire (\n\texample.com/a v1.1.0\n\texample.com/new v0.1.0\n\texample.com/ind v0.2.0 // indirect\n)\n"})
 	commitAll(t, "build(deps): bump example.com/a")
-	write(t, changelogs("\n### Upgrade notes\n\n- Add `x = 1`.\n\n### Fixed\n\n- Uploads work.\n", "\n### 升级注意\n\n- 加上 `x = 1`。\n\n### 修复\n\n- 上传正常。\n"))
+	write(t, changelogs("\n### Upgrade notes\n\n- Add `x = 1`.\n\n### Fixed\n\n- Uploads work, see [the guide](docs/guide.md#a).\n", "\n### 升级注意\n\n- 加上 `x = 1`。\n\n### 修复\n\n- 上传正常，见[指南](docs/guide.zh-CN.md#甲)。\n"))
 	var out, errOut bytes.Buffer
 	if err := run([]string{"bump", "0.2.0", "-date", "2026-02-03"}, &out, &errOut); err != nil {
 		t.Fatal(err)
@@ -440,7 +456,7 @@ func TestNotes(t *testing.T) {
 	notes := out.String()
 	repo := defaultRepo
 	for _, want := range []string{
-		"### Upgrade notes\n\n- Add `x = 1`.\n\n### Fixed\n\n- Uploads work.\n\n---\n\n### 升级注意\n\n- 加上 `x = 1`。\n\n### 修复\n\n- 上传正常。\n\n---\n\n### Commits\n\n",
+		"### Upgrade notes\n\n- Add `x = 1`.\n\n### Fixed\n\n- Uploads work, see [the guide](" + repo + "/blob/v0.2.0/docs/guide.md#a).\n\n---\n\n### 升级注意\n\n- 加上 `x = 1`。\n\n### 修复\n\n- 上传正常，见[指南](" + repo + "/blob/v0.2.0/docs/guide.zh-CN.md#甲)。\n\n---\n\n### Commits\n\n",
 		"**Breaking changes**\n\n- **config**: 改默认值: 需要在配置中加上 x = 1 ([`",
 		"**Features**\n\n- **webui**: 新增按钮 ([`",
 		"**Fixes**\n\n- 修复上传 (#12) ([`",

@@ -106,7 +106,7 @@ fix(runner): 修复补传时重复上传已成功的目标
 2. 提交（`chore(release): vX.Y.Z`）并合并到 `main`。
 3. 这次推送的 CI 发现 `vX.Y.Z` 还没有 Release，检查通过后给提交打 tag，用 [GoReleaser](https://goreleaser.com/) 构建两种版本的全部平台（并确认 MIPS 版本已经 UPX 压缩），然后发布 GitHub Release，附上安装包和 `checksums.txt`。
 
-Release 说明由 `go run ./tools/release notes vX.Y.Z` 生成，不需要手写：两份更新日志中该版本的章节、上次发布以来按类型分组的提交、Go 版本和依赖变化，以及完整变更和 README 安装一节的链接。不发布的 CI 运行会在 build 任务的摘要页显示一份预览。
+Release 说明由 `go run ./tools/release notes vX.Y.Z` 生成，不需要手写：两份更新日志中该版本的章节、上次发布以来按类型分组的提交、Go 版本和依赖变化，以及完整变更和 README 安装一节的链接。更新日志里的相对链接会转成指向该版本文件的完整链接。不发布的 CI 运行会在 build 任务的摘要页显示一份预览。
 
 发布之后，CI 构建[容器镜像](docker.zh-CN.md)，实际运行一遍（`.github/scripts/docker-smoke.sh`，每次推送和 PR 也会运行），再以 `X.Y.Z`、`X.Y` 和 `latest` 标签推送到 `ghcr.io/<仓库>`。只有这一步失败时，用 “Re-run failed jobs” 重试。GitHub 新建的包默认是私有的：第一次推送后需要到包的设置页改为公开（只需一次），否则 `docker pull` 会要求登录。
 
