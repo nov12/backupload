@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-27
+
 ### 新增
 
 - **Docker 镜像** `ghcr.io/nov12/backupload`（amd64、arm64、32 位 ARM、386、riscv64），带 Web 界面，不用下载安装。[Compose 示例](examples/docker)和[使用说明](docs/docker.zh-CN.md)涵盖挂载、定时、Web 界面和升级。容器内 `webui.listen` 默认 `0.0.0.0:8080`，升级方式是拉取新镜像。

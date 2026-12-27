@@ -6,6 +6,8 @@ What changed in each release, and what to do when upgrading.
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-27
+
 ### Added
 
 - **Docker image** `ghcr.io/nov12/backupload` (amd64, arm64, 32-bit ARM, 386, riscv64) with the web UI: nothing to download or install. A [Compose example](examples/docker) and a [guide](docs/docker.md) cover volumes, the schedule, the web UI and upgrading. In the container, `webui.listen` defaults to `0.0.0.0:8080`, and upgrading means pulling the new image.
